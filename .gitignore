@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+data/raw/*
+data/processed/*
+data/clients/*
+!data/**/.gitkeep
+results/metrics/*.csv
+*.pt
+simulation/network/build/

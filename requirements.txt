@@ -1,0 +1,11 @@
+# Python 3.12
+numpy>=1.26
+pandas>=2.2
+scikit-learn>=1.5
+xgboost>=2.1
+torch>=2.4
+flwr>=1.11
+matplotlib>=3.9
+pyyaml>=6.0
+pytest>=8.0
+# SUMO's Python TraCI bindings: install SUMO, then `pip install traci sumolib` (match SUMO version)

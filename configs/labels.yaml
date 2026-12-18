@@ -1,0 +1,11 @@
+# Frozen before training (docs/research-spec.md §4). Calibrate from baseline runs, then do not tune for accuracy.
+window_s: 1.0
+target_distance_m: 150
+thresholds:
+  pdr_ok: 0.95
+  pdr_bad: 0.90
+  lat_ok_ms: 50
+  lat_bad_ms: 100
+prediction:
+  lookback: 5
+  horizon: 3
