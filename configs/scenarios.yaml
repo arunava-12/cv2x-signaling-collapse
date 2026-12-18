@@ -1,0 +1,23 @@
+# Traffic scenarios for the starter highway (docs/research-spec.md §7).
+# target_vehicles = desired mean number of vehicles on the whole road (both directions) in steady state.
+# Vehicle counts are starting points; recalibrate once the network simulator shows where PDR starts to drop.
+road:
+  length_m: 2000
+  lanes_per_direction: 3
+  speed_limit_mps: 33.33   # 120 km/h
+duration_s: 300
+warmup_s: 90              # ignore the first part while the road fills up
+scenarios:
+  low:
+    phases: [{until_s: 300, target_vehicles: 20}]
+  medium:
+    phases: [{until_s: 300, target_vehicles: 50}]
+  high:
+    phases: [{until_s: 300, target_vehicles: 100}]
+  very_high:
+    phases: [{until_s: 300, target_vehicles: 150}]
+  surge:   # density rises then falls: the case where prediction should give early warning
+    phases:
+      - {until_s: 120, target_vehicles: 20}
+      - {until_s: 210, target_vehicles: 150}
+      - {until_s: 300, target_vehicles: 20}

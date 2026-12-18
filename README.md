@@ -56,8 +56,8 @@ Local inference continues between FL rounds.
 
 | # | Phase | Status |
 | --- | --- | --- |
-| 1 | Literature review & problem definition | **in progress** — see `docs/research-spec.md` |
-| 2 | Simulation setup | blocked on simulator decision (`docs/decisions.md`, D-001) |
+| 1 | Literature review & problem definition | **in progress** — spec, lit table (`docs/literature/`), guide summary |
+| 2 | Simulation setup | SUMO highway scenarios working; ms-van3t recommended, awaiting sign-off + hands-on checks |
 | 3 | Dataset generation | not started |
 | 4 | ML models | labelling utilities started (`preprocessing/labeling.py`) |
 | 5 | Federated Learning | not started |
@@ -77,7 +77,16 @@ uv pip install -r requirements.txt
 pytest
 ```
 
-SUMO: `brew install --cask sumo` (or see https://sumo.dlr.de/docs/Installing/). Network simulator: pending D-001.
+SUMO 1.29 comes from `requirements.txt` (PyPI `eclipse-sumo`); `sumo` and `netconvert` are on PATH once the venv is active.
+
+Starter highway (2 km, 3 lanes each way, scenarios low / medium / high / very_high / surge):
+
+```bash
+python simulation/sumo/build_highway.py
+python simulation/sumo/check_scenarios.py
+```
+
+Network simulator: ms-van3t recommended (D-001), runs in an Ubuntu VM/container — not set up yet.
 
 ## Ground rules
 

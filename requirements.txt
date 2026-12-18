@@ -8,4 +8,7 @@ flwr>=1.11
 matplotlib>=3.9
 pyyaml>=6.0
 pytest>=8.0
-# SUMO's Python TraCI bindings: install SUMO, then `pip install traci sumolib` (match SUMO version)
+# SUMO binaries + TraCI from the official PyPI packages (no Homebrew needed). Keep versions in step.
+eclipse-sumo==1.29.0
+traci==1.29.0
+sumolib==1.29.0

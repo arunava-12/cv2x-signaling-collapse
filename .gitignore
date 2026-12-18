@@ -10,3 +10,4 @@ data/clients/*
 results/metrics/*.csv
 *.pt
 simulation/network/build/
+simulation/scenarios/highway/
