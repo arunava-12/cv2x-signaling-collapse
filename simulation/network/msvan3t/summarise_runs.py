@@ -58,6 +58,17 @@ def read_resel(path):
     }
 
 
+def read_cams(path):
+    try:
+        with open(path) as f:
+            for line in f:
+                if line.startswith("CAMS-SENT total="):
+                    return int(line.split("total=")[1].split()[0])
+    except FileNotFoundError:
+        pass
+    return None
+
+
 def read_load(path):
     vals = []
     try:
@@ -75,6 +86,7 @@ def main():
     ap.add_argument("run_dir")
     ap.add_argument("names", nargs="+")
     ap.add_argument("--out")
+    ap.add_argument("--sim-time", type=float, default=20.0)
     a = ap.parse_args()
     rows = []
     for spec in a.names:
@@ -84,10 +96,13 @@ def main():
         prr, lat = read_cum(base + "_cum.csv")
         rs = read_resel(base + "_resel.csv") or {}
         load = read_load(base + "_cbr.csv")
+        cams = read_cams(base + ".log")
+        sim_s = a.sim_time
+        rs["cams_per_ue_s"] = (cams / rs["active_ues"] / sim_s) if cams and rs.get("active_ues") else None
         rows.append({"run": name, "vehicles": parts[1] if len(parts) > 1 else "",
                      "bandwidth_MHz": parts[2] if len(parts) > 2 else "",
                      "PRR": prr, "latency_ms": lat, "load_metric": load, **rs})
-    cols = ["run", "vehicles", "bandwidth_MHz", "PRR", "latency_ms", "load_metric", "active_ues",
+    cols = ["run", "vehicles", "bandwidth_MHz", "PRR", "latency_ms", "load_metric", "active_ues", "cams_per_ue_s",
             "resel_per_ue_s", "kept_frac", "mean_cand_after_sensing", "min_cand_after_sensing", "no_resource_events"]
 
     def fmt(v):

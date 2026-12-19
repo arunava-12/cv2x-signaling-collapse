@@ -1,0 +1,60 @@
+--- a/src/automotive/model/Facilities/caBasicService.h	2026-12-19 13:36:17.812708316 +0530
++++ b/src/automotive/model/Facilities/caBasicService.h	2026-12-19 13:36:17.818448736 +0530
+@@ -30,6 +30,9 @@
+     CAM_CANNOT_SEND=5
+   } CABasicService_error_t;
+ 
++  // cv2x-signaling-collapse: number of CAMs handed to BTP by all stations (for offered-load accounting)
++  uint64_t Cv2xCamSentCount ();
++
+   /**
+    * \ingroup automotive
+    * \brief This class implements the Cooperative Awareness Basic Service
+--- a/src/automotive/model/Facilities/caBasicService.cc	2026-12-19 13:36:17.812275732 +0530
++++ b/src/automotive/model/Facilities/caBasicService.cc	2026-12-19 13:36:56.236482438 +0530
+@@ -19,6 +19,7 @@
+ */
+ 
+ #include "caBasicService.h"
++#include <cstdlib>
+ #include "ns3/ItsPduHeader.h"
+ #include "ns3/Seq.hpp"
+ #include "ns3/Getter.hpp"
+@@ -41,6 +42,16 @@
+ 
+ namespace ns3
+ {
++  // cv2x-signaling-collapse additions
++  static uint64_t g_cv2xCamSent = 0;
++  uint64_t Cv2xCamSentCount () { return g_cv2xCamSent; }
++  // CV2X_CAM_INTERVAL_MS>0: send CAMs strictly periodically at that interval (replaces ETSI dynamic triggering)
++  static long Cv2xFixedCamIntervalMs ()
++  {
++    static long v = getenv ("CV2X_CAM_INTERVAL_MS") ? atol (getenv ("CV2X_CAM_INTERVAL_MS")) : 0;
++    return v;
++  }
++
+   NS_LOG_COMPONENT_DEFINE("CABasicService");
+ 
+   CABasicService::~CABasicService() {
+@@ -457,6 +468,12 @@
+   void
+   CABasicService::checkCamConditions()
+   {
++    if (Cv2xFixedCamIntervalMs () > 0)
++      {
++        generateAndEncodeCam ();
++        m_event_camCheckConditions = Simulator::Schedule (MilliSeconds (Cv2xFixedCamIntervalMs ()), &CABasicService::checkCamConditions, this);
++        return;
++      }
+     int64_t now=computeTimestampUInt64 ()/NANO_TO_MILLI;
+     CABasicService_error_t cam_error;
+     bool condition_verified=false;
+@@ -1013,6 +1030,7 @@
+     dataRequest.lenght = packet->GetSize ();
+     dataRequest.data = packet;
+     std::tuple<GNDataConfirm_t, MessageId_t> status = m_btp->sendBTP(dataRequest, 0, MessageId_cam);
++    g_cv2xCamSent++;
+     GNDataConfirm_t dataConfirm = std::get<0>(status);
+     MessageId_t message_id = std::get<1>(status);
+     m_wannabe_sent ++;

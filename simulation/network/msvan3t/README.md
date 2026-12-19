@@ -64,3 +64,10 @@ python3 build_ring_msvan3t.py ~/scenarios 50 100 200 250      # from simulation/
 python3 summarise_runs.py ~/runs x:200:10
 ```
 `bandwidthBandSl` is in 100 kHz units (100 = 10 MHz). Keep vehicles ≤ 255 (8-bit SCI source ID limit).
+
+## Stress runs (fixed CAM rate)
+
+`patch -p1 < patches/ca-basic-service-fixed-rate.patch` adds `CV2X_CAM_INTERVAL_MS` (set by `--cam-interval=MS`) for
+strictly periodic CAMs and a global CAM counter printed as `CAMS-SENT total=…`. Match the SPS period:
+`--cam-interval=50 --ReservationPeriod=50`. Summarise with `python3 summarise_runs.py RUN_DIR name:vehicles:MHz --sim-time 20`.
+Dense runs need ~1.5 GB each: run ≤ 5 at once on the 8 GB VM.

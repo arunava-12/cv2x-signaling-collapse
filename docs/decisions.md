@@ -100,6 +100,40 @@ Findings:
    9 runs fit in parallel. A 60 s run at 200 vehicles ≈ 18 min.
 7. Only ~70 % of vehicles transmit (`active_ues`), presumably the default penetration rate — check `penetrationRate`.
 
+### Stress grid (2026-12-19) — `results/msvan3t_stress_grid.csv`
+
+Same ring and settings as the density sweep, 10 MHz, plus strictly periodic CAMs (`--cam-interval`, new patch
+`patches/ca-basic-service-fixed-rate.patch`) with the SPS reservation period matched to the CAM interval. Offered load =
+transmitting vehicles × CAMs per second (measured with the new CAM counter).
+
+| Vehicles (transmitting) | CAM interval | Offered msgs/s | PRR | Latency |
+|---|---|---|---|---|
+| 100 (65) | 100 ms | 634 | 0.877 | 41.3 ms |
+| 100 (65) | 50 ms | 1 262 | 0.812 | 30.1 ms |
+| 200 (140) | 100 ms | 1 362 | 0.801 | 44.5 ms |
+| 250 (177) | 100 ms | 1 721 | 0.751 | 45.1 ms |
+| 200 (140) | 50 ms | 2 714 | 0.616 | 33.3 ms |
+| 100 (65) | 20 ms | 3 148 | 0.563 | 28.0 ms |
+| 250 (177) | 50 ms | 3 428 | 0.538 | 33.2 ms |
+| 200 (140) | 20 ms | 6 769 | 0.267 | 25.6 ms |
+| 250 (177) | 20 ms | 8 551 | 0.207 | 24.9 ms |
+
+Findings:
+1. **Strong degradation, but gradual — no cliff.** PRR falls monotonically from 0.88 to 0.21 as offered load grows
+   ~13×. All 9 runs lie on one curve of PRR vs offered load (e.g. 100 veh @ 50 ms ≈ 200 veh @ 100 ms), so offered load is
+   a strong predictor of degradation — good for the ML stage.
+2. **Every run reaches the 20 % candidate floor** (min 16/80), i.e. the RSRP-threshold-raising regime is active in all of
+   them; mean remaining candidates ~19–25.
+3. **Signaling does not react to load:** reselections 0.23 / UE / s and ~77 % kept in every run. The reselection counter
+   range scales with 100/RRI (3GPP), so reselections per second are constant by design. Degradation here is pure
+   collision/half-duplex loss, not a reselection storm. This strengthens the earlier conclusion: the "collisions →
+   reselections" loop needs Rel-16 re-evaluation/pre-emption, which 5G-LENA lacks.
+4. Latency falls with shorter intervals only because the RRI (and hence the maximum wait for a reserved slot) shrinks.
+5. **Memory:** a 250-vehicle run uses ≥ 1.3 GB; 9 parallel runs exceeded the 8 GB VM and the kernel killed two (re-run
+   separately). Budget ~1.5 GB per dense run (≈ 5 in parallel on 8 GB), or give the VM more memory.
+6. Upstream default RRI is 20 ms while dynamic CAMs come at ≤ 10 Hz, so most announced reservations go unused — a form
+   of wasted "implicit signaling" worth noting in the report.
+
 **Open findings from these runs:**
 - The congestion map is too light for collapse (no candidate ever excluded) — addressed by the dense sweep above.
 - With `slProbResourceKeep=0.8` only ~21 % of decisions were "kept" (666 kept vs 2 498 reselected) and reselections

@@ -127,6 +127,9 @@ static void GenerateTraffic_interfering (Ptr<Socket> socket, uint32_t pktSize,
 }
 
 
+static uint32_t g_camIntervalMs = 0;
+namespace ns3 { uint64_t Cv2xCamSentCount (); }
+
 int
 main (int argc, char *argv[])
 {
@@ -295,8 +298,10 @@ main (int argc, char *argv[])
   cmd.AddValue ("change-at", "Time [s] of the Tx power change", changeAt);
   cmd.AddValue ("skip-idle", "NrUeMac::SkipIdleResourceSelection", skipIdle);
   cmd.AddValue ("sumo-port", "TraCI port (use distinct ports for parallel runs)", sumoPort);
+  cmd.AddValue ("cam-interval", "Fixed CAM interval in ms (0 = ETSI dynamic triggering)", g_camIntervalMs);
   cmd.AddValue ("sumo-seed", "SUMO random seed (mobility)", sumoSeed);
   cmd.Parse (argc, argv);
+  if (g_camIntervalMs > 0) setenv ("CV2X_CAM_INTERVAL_MS", std::to_string (g_camIntervalMs).c_str (), 1);
   Config::SetDefault ("ns3::NrUeMac::SkipIdleResourceSelection", BooleanValue (skipIdle));
 
   if (verbose)
@@ -811,6 +816,7 @@ main (int argc, char *argv[])
   Simulator::Stop (Seconds(simTime));
 
   Simulator::Run ();
+  std::cout << "CAMS-SENT total=" << ns3::Cv2xCamSentCount () << " cam_interval_ms=" << g_camIntervalMs << std::endl;
   Simulator::Destroy ();
 
   if(m_metric_sup)
