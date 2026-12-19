@@ -51,7 +51,9 @@ Thresholds are set from **baseline (low-density) runs** and frozen before any mo
 | 1 Warning | not Normal and not Degraded |
 | 2 Degraded | PDR@d < `pdr_bad` **or** p95 latency > `lat_bad` |
 
-Starting values to calibrate: `pdr_ok = 0.95`, `pdr_bad = 0.90`, `lat_ok = 50 ms`, `lat_bad = 100 ms`, `d` = 150 m.
+Calibrated values (2026-12-20, from the light-load baseline; derivation in `configs/labels.yaml`): `pdr_ok = 0.85`,
+`pdr_bad = 0.75`, `lat_ok = 50 ms`, `lat_bad = 100 ms`, `d` = 150 m. (Draft values 0.95 / 0.90 were unreachable in
+ms-van3t even at light load.)
 (Latency budget for cooperative awareness is commonly cited as ~100 ms — confirm with a citation.)
 
 ## 5. Future-risk label (Task B — main contribution)
