@@ -34,7 +34,7 @@ Apply inside `~/ms-van3t/ns-3-dev` after building (then `./ns3 build`):
 
 ```bash
 patch -p1 < patches/nr-ue-mac.patch               # reselection trace + sensing speed-up + SkipIdleResourceSelection
-patch -p1 < patches/metric-supervisor-cbr.patch   # CBR bookkeeping fix
+patch -p1 < patches/metric-supervisor.patch       # CBR bookkeeping fixes + per-packet log (CV2X_PKT_LOG)
 cp cv2x-nr-checks.cc scratch/
 ```
 
@@ -71,3 +71,16 @@ python3 summarise_runs.py ~/runs x:200:10
 strictly periodic CAMs and a global CAM counter printed as `CAMS-SENT total=…`. Match the SPS period:
 `--cam-interval=50 --ReservationPeriod=50`. Summarise with `python3 summarise_runs.py RUN_DIR name:vehicles:MHz --sim-time 20`.
 Dense runs need ~1.5 GB each: run ≤ 5 at once on the 8 GB VM.
+
+## Dataset runs (Option B)
+
+`dataset_run.sh RUN_ID VEHICLES SCHEDULE PORT [SIMTIME]` (copy to `~/` in the Ubuntu machine) runs one ring scenario
+at 10 MHz with a time-varying CAM schedule and writes `~/runs/dataset/RUN_ID/{pkt,resel,map,meta}.csv`.
+Example schedule: `0:100,12:50,22:20,32:50,42:100,50:20` (seconds:CAM interval in ms).
+New program options: `--cam-schedule`, `--pkt-log`, `--veh-map`, `--prr-timeout` (use 0.5).
+
+Build the table on the Mac (OrbStack exposes the machine's files under `~/OrbStack/cv2x/`):
+
+```bash
+.venv/bin/python -m preprocessing.build_dataset ~/OrbStack/cv2x/home/$USER/runs/dataset --out data/processed/dataset.csv
+```

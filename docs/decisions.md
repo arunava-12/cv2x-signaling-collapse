@@ -53,7 +53,7 @@ high setup risk on Apple Silicon), 5G-LENA alone (ms-van3t already wraps it and 
 | 1 | Build ms-van3t on Ubuntu 22.04 arm64 | ✅ Built in OrbStack (`simulation/network/msvan3t/`). Needed gRPC 1.60 from source; ms-van3t's dependency step fails on arm64 |
 | 2 | Run a sidelink example with SUMO, get PDR + latency | ✅ LTE-V2X Mode 4: PRR 0.987, 16.2 ms. NR-V2X Mode 2: PRR 0.983, 12.3 ms (30 s sim, ~10–13 s wall time). `results/msvan3t_smoke_test.csv` |
 | 3 | Log each SPS reselection | ✅ NR: new trace source `SlResourceReselection` in `NrUeMac` (patch in `simulation/network/msvan3t/patches/`), logged by `cv2x-nr-checks.cc`. Records kept / reselected / no-resources / initial, plus candidate counts after sensing. LTE location known but not patched |
-| 4 | CBR measured | ⚠️ Fixed two upstream bugs (missing `setNodeContainer`; `checkCBR` dropped idle nodes forever, so CBR was always empty when vehicles join late) — `patches/metric-supervisor-cbr.patch`. **Still not real CBR:** it sums *every other* vehicle's airtime regardless of distance, so values exceed 1 (mean 2 → 15 as traffic grows over 15 s). Usable as a network-load indicator only; a per-vehicle S-RSSI-based CBR is still needed |
+| 4 | CBR measured | ⚠️ Fixed two upstream bugs (missing `setNodeContainer`; `checkCBR` dropped idle nodes forever, so CBR was always empty when vehicles join late) — `patches/metric-supervisor.patch`. **Still not real CBR:** it sums *every other* vehicle's airtime regardless of distance, so values exceed 1 (mean 2 → 15 as traffic grows over 15 s). Usable as a network-load indicator only; a per-vehicle S-RSSI-based CBR is still needed |
 | 5 | Change a parameter at run time | ✅ Tx power 23 → 0 dBm at t=15 s (sensing on, 30 s): PRR 0.975 → 0.935, latency 11.1 → 14.8 ms vs baseline |
 | 6 | Sensing-based selection performance | ✅ **Fixed** (`patches/nr-ue-mac.patch`). (1) Exact speed-up of `GetNrSlTxOpportunities`: index predicted sensed transmissions by slot, skip candidate repetitions past the last sensed slot, replay matches in original order. (2) Opt-in attribute `NrUeMac::SkipIdleResourceSelection`: no keep/reselect for destinations with no buffered data (3GPP-consistent; changes random draws for idle UEs only). Speed with sensing: >240 s → **~1.7 s wall per simulated second** (30 s sim in 51 s, 106-vehicle map) |
 
@@ -174,3 +174,17 @@ Pick **one** action that the chosen simulator lets us change at run time. Ranked
 1. Risk-aware congestion control (adapt RRI / Tx power / MCS by predicted risk, compared with reactive CBR-based DCC).
 2. Risk-aware resource reselection (adjust reselection probability / resource exclusion).
 Safety constraint: never drop safety-message generation below the application minimum.
+
+## D-005 — Definition of "signaling collapse" (DECIDED 2026-12-19: Option B; guide to confirm)
+
+Options in `docs/guide-note-collapse-definition.md`. Adopted **Option B**: collapse = load-driven transition into
+the Degraded state; signaling indicators are measured as features, not assumed causes. Option A (implement Rel-16
+re-evaluation in 5G-LENA) kept as a stretch goal after the ML/FL stages. Research spec §1 and §3 updated.
+
+Dataset instrumentation added for B (patches in `simulation/network/msvan3t/patches/`):
+- per-packet delivery log in `MetricSupervisor` (`CV2X_PKT_LOG`): sender, position, neighbours within 150 m,
+  receivers, latency — gives per-window, per-region PDR and latency (the upstream metric is one run-wide average);
+- time-varying CAM schedule (`--cam-schedule t0:ms,t1:ms,...`) so each run passes through several load phases;
+- vehicle → node → IMSI map, so SPS reselection events can be assigned to regions;
+- `--prr-timeout 0.5`: packets are scored 0.5 s after sending instead of 3 s (later receptions are far beyond the
+  100 ms budget anyway), so only the last 0.5 s of a run is lost.

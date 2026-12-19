@@ -1,40 +1,45 @@
 # Research specification (Phase 1 deliverable — draft)
 
-## 1. Operational definition
+## 1. Operational definition (Option B, adopted 2026-12-19 — see D-005)
 
 **Implicit signaling collapse** (project-specific definition, not a standardised 3GPP term):
 
-> A condition in distributed C-V2X sidelink communication where rising load, resource contention and
-> coordination overhead cause sustained, self-reinforcing deterioration in network performance, such that
-> safety messages can no longer be delivered reliably within their latency budget.
+> The transition of a region of a distributed C-V2X sidelink network into the **Degraded** state (§4), driven by
+> rising offered load and contention for sidelink resources, in which the implicit coordination of sensing-based
+> semi-persistent scheduling can no longer keep safety messages reliable within their latency budget.
 
-Why "implicit": in sidelink Mode 4 / Mode 2 there is no central scheduler. Vehicles coordinate *implicitly* —
-each announces its reservations in sidelink control information (SCI) and others sense the channel and avoid
-reserved resources. When this implicit coordination breaks down (sensing misses, simultaneous reselections,
-half-duplex blindness, rising CBR), collisions rise, which triggers more reselections, which degrades
-the sensing picture further. That feedback loop is the phenomenon we study.
-_(Check this framing against the literature and with the guide before using it in the report.)_
+Why "implicit": in sidelink Mode 2 there is no central scheduler. Vehicles coordinate *implicitly* — each announces
+its reservations in sidelink control information (SCI) and others sense the channel and avoid reserved resources.
+As load rises, the sensed channel fills (fewer free candidates, down to the 20 % floor where the RSRP threshold is
+raised), collisions and half-duplex losses grow and delivery falls.
+
+**What we do not claim.** Our simulations (D-001, stress grid) show no self-reinforcing loop of
+collisions → reselections in 5G-LENA: reselections are counter-driven and do not react to load, because Rel-16
+re-evaluation / pre-emption are not implemented. Signaling is therefore **measured** (reselection rate, kept
+fraction, sensed occupancy, wasted reservations) and used as features, not assumed to cause the collapse.
+Adding re-evaluation is a stretch goal (D-005).
 
 ## 2. Observation window
 
 - Metrics are aggregated per **window** of length `W` per region/client (start: `W = 1 s`, i.e. 10 × 100 ms RRI).
 - Every row in the dataset = one (client, scenario, seed, window).
 
-## 3. Candidate features (keep only what the simulator actually outputs)
+## 3. Features (implemented in `preprocessing/build_dataset.py`)
 
-| Feature | Source | Status |
+One row per (client = ring region, scenario = run, seed, window). Every feature uses data from its own window only.
+
+| Feature | Meaning | Source |
 | --- | --- | --- |
-| vehicle count / density | SUMO | measurable |
-| mean speed, speed variance | SUMO | measurable |
-| CBR (mean, max, p90) | network sim | verify |
-| resource reselections per vehicle per window | network sim (SPS) | verify — key "signaling" indicator |
-| SCI / control overhead | network sim | verify |
-| collisions, half-duplex losses | network sim | verify |
-| PDR (overall and at target distance) | network sim | measurable |
-| latency (mean, p95) | network sim | measurable |
-| SINR / RSRP | network sim | verify |
-| CQI, RRC metrics | — | probably **not** available for sidelink; drop unless the simulator provides them |
-| trends: Δ and slope over last k windows | derived | derived |
+| `n_senders` | vehicles transmitting in the region | per-packet log |
+| `tx_per_sender` | CAMs per vehicle per window (offered load) | per-packet log |
+| `neighbours_mean` | vehicles within 150 m of a sender (density) | per-packet log |
+| `occupancy`, `cand_mean`, `cand_min` | share of candidate resources excluded by sensing (a CBR proxy seen by the UE); mean / min remaining candidates, normalised | SPS reselection trace (last value carried forward) |
+| `resel_per_ue`, `kept_frac`, `resel_events` | SPS (implicit) signaling activity | SPS reselection trace |
+| `pdr`, `latency_mean_ms`, `latency_p95_ms` | current performance (also used for the label) | per-packet log |
+
+Not available from the simulator and therefore not used: true per-vehicle CBR (ms-van3t's metric is summed airtime),
+CQI, RRC metrics, SINR per packet. `cam_interval_ms` and `vehicles` are kept in the table for analysis only, not as
+model inputs.
 
 ## 4. Health labels (Task A — current state)
 

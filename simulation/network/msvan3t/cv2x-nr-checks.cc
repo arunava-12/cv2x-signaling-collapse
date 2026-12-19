@@ -128,6 +128,11 @@ static void GenerateTraffic_interfering (Ptr<Socket> socket, uint32_t pktSize,
 
 
 static uint32_t g_camIntervalMs = 0;
+static std::string g_camSchedule = "";
+static std::string g_pktLog = "";
+static std::string g_vehMapPath = "";
+static double g_prrTimeout = 3.0;
+static std::ofstream g_vehMap;
 namespace ns3 { uint64_t Cv2xCamSentCount (); }
 
 int
@@ -298,10 +303,17 @@ main (int argc, char *argv[])
   cmd.AddValue ("change-at", "Time [s] of the Tx power change", changeAt);
   cmd.AddValue ("skip-idle", "NrUeMac::SkipIdleResourceSelection", skipIdle);
   cmd.AddValue ("sumo-port", "TraCI port (use distinct ports for parallel runs)", sumoPort);
+  cmd.AddValue ("cam-schedule", "Time-varying CAM interval 't0:ms,t1:ms,...' (seconds:ms)", g_camSchedule);
+  cmd.AddValue ("pkt-log", "Per-packet delivery log (CSV)", g_pktLog);
+  cmd.AddValue ("veh-map", "SUMO vehicle id -> ns-3 node -> IMSI map (CSV)", g_vehMapPath);
+  cmd.AddValue ("prr-timeout", "Seconds after sending at which a packet is scored", g_prrTimeout);
   cmd.AddValue ("cam-interval", "Fixed CAM interval in ms (0 = ETSI dynamic triggering)", g_camIntervalMs);
   cmd.AddValue ("sumo-seed", "SUMO random seed (mobility)", sumoSeed);
   cmd.Parse (argc, argv);
   if (g_camIntervalMs > 0) setenv ("CV2X_CAM_INTERVAL_MS", std::to_string (g_camIntervalMs).c_str (), 1);
+  if (g_camSchedule != "") setenv ("CV2X_CAM_SCHEDULE", g_camSchedule.c_str (), 1);
+  if (g_pktLog != "") setenv ("CV2X_PKT_LOG", g_pktLog.c_str (), 1);
+  if (g_vehMapPath != "") { g_vehMap.open (g_vehMapPath); g_vehMap << "vehicle,node,imsi\n"; }
   Config::SetDefault ("ns3::NrUeMac::SkipIdleResourceSelection", BooleanValue (skipIdle));
 
   if (verbose)
@@ -740,6 +752,7 @@ main (int argc, char *argv[])
       metSup->setCBRWindowValue(100);
       metSup->setCBRAlphaValue(0.1);
       metSup->setSimulationTimeValue(simTime);
+      metSup->modifyPRRComputationTimeout (g_prrTimeout);
       metSup->setNodeContainer (allSlUesContainer);  // missing in upstream example: CBR stays empty without it
       if (cbrLog != "") metSup->writeCBRtoCSV (cbrLog);
       metSup->startCheckCBR();
@@ -764,6 +777,12 @@ main (int argc, char *argv[])
 
       Ptr<Node> includedNode = allSlUesContainer.Get(nodeCounter);
       ++nodeCounter; // increment counter for next node
+      if (g_vehMap.is_open ())
+        {
+          for (uint32_t d = 0; d < includedNode->GetNDevices (); ++d)
+            if (auto nrDev = DynamicCast<NrUeNetDevice> (includedNode->GetDevice (d)))
+              g_vehMap << vehicleID << "," << includedNode->GetId () << "," << nrDev->GetImsi () << std::endl;
+        }
 
       /* Install Application */
       EmergencyVehicleAlertHelper.SetAttribute ("IpAddr", Ipv4AddressValue(groupAddress4));

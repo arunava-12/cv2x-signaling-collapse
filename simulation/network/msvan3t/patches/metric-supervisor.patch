@@ -1,0 +1,131 @@
+--- a/src/automotive/model/Measurements/MetricSupervisor.cc	2026-12-19 13:15:30.518049165 +0530
++++ b/src/automotive/model/Measurements/MetricSupervisor.cc	2026-12-19 23:35:26.258563282 +0530
+@@ -21,6 +21,10 @@
+ */
+ 
+ #include "MetricSupervisor.h"
++#include <fstream>
++#include <iomanip>
++#include <cstdlib>
++#include <unordered_map>
+ #include "ns3/csv-utils.h"
+ #include <sstream>
+ #include <cfloat>
+@@ -35,12 +39,35 @@
+ }
+ 
+ namespace ns3 {
++// ---- cv2x-signaling-collapse: per-packet log (CV2X_PKT_LOG=path) -------------------------
++struct Cv2xPktInfo { int64_t tx_ns; double lat, lon; double lsum = 0, lmax = 0; int lcount = 0; };
++static std::unordered_map<std::string, Cv2xPktInfo> g_cv2xPkt;
++static std::ofstream *Cv2xPktLog ()
++{
++  static std::ofstream *f = nullptr;
++  static bool init = false;
++  if (!init)
++    {
++      init = true;
++      const char *path = getenv ("CV2X_PKT_LOG");
++      if (path && *path)
++        {
++          f = new std::ofstream (path);
++          *f << "tx_ms,sender,lat,lon,n_expected,n_received,lat_mean_ms,lat_max_ms\n";
++        }
++    }
++  return f;
++}
++// ------------------------------------------------------------------------------------------
++
+ NS_LOG_COMPONENT_DEFINE("MetricSupervisor");
+ 
+ std::unordered_map<std::string, Time> currentBusyCBR;
+ std::unordered_map<std::string, std::pair<Time, WifiPhyState>> nodeLastState80211p;
+ std::unordered_map<std::string, Time> nodeDurationStateNr;
+ Time lastCBRCheck = Time(-1.0);
++// cv2x-signaling-collapse: every node registered for NR CBR, so the per-window tables can be re-seeded
++std::vector<std::string> cbrNodesNr;
+ 
+ TypeId
+ MetricSupervisor::GetTypeId ()
+@@ -215,6 +242,7 @@
+   eventList.push_back (computePRR_id);
+ 
+   m_latency_map[buf] = Simulator::Now ().GetNanoSeconds ();
++  if (Cv2xPktLog ()) g_cv2xPkt[buf] = Cv2xPktInfo {Simulator::Now ().GetNanoSeconds (), lat, lon};
+ 
+   m_id_map[buf] = nodeID;
+ 
+@@ -260,6 +288,12 @@
+       if(std::find(currBaselineData.nodeList.begin(), currBaselineData.nodeList.end(), nodeID) != currBaselineData.nodeList.end())
+         {
+           (m_packetbuff_map[buf].x)++;
++          auto pk = g_cv2xPkt.find (buf);
++          if (pk != g_cv2xPkt.end ())
++            {
++              double l = (Simulator::Now ().GetNanoSeconds () - pk->second.tx_ns) / 1e6;
++              pk->second.lsum += l; pk->second.lcount++; pk->second.lmax = std::max (pk->second.lmax, l);
++            }
+         }
+     }
+ 
+@@ -397,6 +431,16 @@
+       m_avg_nvehbsln_per_messagetype[messagetype] += (nvehbsln-m_avg_nvehbsln_per_messagetype[messagetype]) / static_cast<double>(m_count_nvehbsln_per_messagetype[messagetype]);
+ 
+       PRR = (double) m_packetbuff_map[buf].x/nvehbsln;
++      {
++        auto pk = g_cv2xPkt.find (buf);
++        if (pk != g_cv2xPkt.end () && Cv2xPktLog ())
++          {
++            *Cv2xPktLog () << pk->second.tx_ns / 1000000 << "," << senderID << "," << std::setprecision (9) << pk->second.lat << ","
++                           << pk->second.lon << "," << nvehbsln << "," << m_packetbuff_map[buf].x << ","
++                           << std::setprecision (6) << (pk->second.lcount ? pk->second.lsum / pk->second.lcount : -1) << ","
++                           << (pk->second.lcount ? pk->second.lmax : -1) << "\n";
++          }
++      }
+ 
+       if(PRR>1) {
+           std::cerr << "Value of X: " << (double) m_packetbuff_map[buf].x << " - value of Y: " << (double) (m_packetbuff_map[buf].nodeList.size()-1.0) << std::endl;
+@@ -470,6 +514,8 @@
+ 
+   // Some time has passed -> remove the packet from the latency map too
+   m_latency_map.erase(buf);
++  g_cv2xPkt.erase (buf);
++  if (Cv2xPktLog ()) Cv2xPktLog ()->flush ();
+ }
+ 
+ bool IsChannelBusy(WifiPhyState state) {
+@@ -704,6 +750,14 @@
+   if(m_channel_technology == "Nr")
+     {
+       nodeDurationStateNr.clear();
++      // cv2x-signaling-collapse fix: upstream only re-added nodes that were mid-transmission, so
++      // nodes idle at a check (e.g. all of them before vehicles enter SUMO) were dropped forever
++      // and CBR stayed empty. Re-seed every registered node.
++      for (const auto &id : cbrNodesNr)
++        {
++          currentBusyCBR[id] = Time (0);
++          nodeDurationStateNr[id] = Time (0);
++        }
+       for(auto it : nextTimeToAddNr)
+         {
+           currentBusyCBR[it.first] = it.second;
+@@ -768,8 +822,9 @@
+   NS_ASSERT_MSG (m_simulation_time > 0, "Simulation time must be greater than 0");
+ 
+   NS_ASSERT_MSG (m_node_container.GetN() != 0, "The Node container must be filled before the CBR checking.");
+-  uint8_t i = 0;
+-  uint8_t nodes_to_check = num_nodes == -1 ? m_node_container.GetN() : num_nodes;
++  // cv2x-signaling-collapse fix: uint8_t wrapped above 255 nodes
++  uint32_t i = 0;
++  uint32_t nodes_to_check = num_nodes == -1 ? m_node_container.GetN() : num_nodes;
+   for(; i < nodes_to_check; i++)
+     {
+       Ptr<Node> node = m_node_container.Get (i);
+@@ -787,6 +842,7 @@
+           Config::Connect(var, MakeCallback(&storeCBRNr));
+           currentBusyCBR[std::to_string (node->GetId())] = Time(0);
+           nodeDurationStateNr[std::to_string (node->GetId())] = Time(0);
++          cbrNodesNr.push_back (std::to_string (node->GetId()));
+         }
+     }
+ 

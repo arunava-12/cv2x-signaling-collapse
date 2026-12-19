@@ -11,16 +11,18 @@
     * \ingroup automotive
     * \brief This class implements the Cooperative Awareness Basic Service
 --- a/src/automotive/model/Facilities/caBasicService.cc	2026-12-19 13:36:17.812275732 +0530
-+++ b/src/automotive/model/Facilities/caBasicService.cc	2026-12-19 13:36:56.236482438 +0530
-@@ -19,6 +19,7 @@
++++ b/src/automotive/model/Facilities/caBasicService.cc	2026-12-19 23:35:26.259584615 +0530
+@@ -19,6 +19,9 @@
  */
  
  #include "caBasicService.h"
 +#include <cstdlib>
++#include <sstream>
++#include <vector>
  #include "ns3/ItsPduHeader.h"
  #include "ns3/Seq.hpp"
  #include "ns3/Getter.hpp"
-@@ -41,6 +42,16 @@
+@@ -41,6 +44,38 @@
  
  namespace ns3
  {
@@ -30,14 +32,36 @@
 +  // CV2X_CAM_INTERVAL_MS>0: send CAMs strictly periodically at that interval (replaces ETSI dynamic triggering)
 +  static long Cv2xFixedCamIntervalMs ()
 +  {
-+    static long v = getenv ("CV2X_CAM_INTERVAL_MS") ? atol (getenv ("CV2X_CAM_INTERVAL_MS")) : 0;
++    // CV2X_CAM_SCHEDULE="t0:iv0,t1:iv1,..." (seconds:ms, ascending) takes precedence over CV2X_CAM_INTERVAL_MS
++    static std::vector<std::pair<double, long>> sched;
++    static bool init = false;
++    static long fixed = 0;
++    if (!init)
++      {
++        init = true;
++        fixed = getenv ("CV2X_CAM_INTERVAL_MS") ? atol (getenv ("CV2X_CAM_INTERVAL_MS")) : 0;
++        if (const char *e = getenv ("CV2X_CAM_SCHEDULE"))
++          {
++            std::stringstream ss (e);
++            std::string item;
++            while (std::getline (ss, item, ','))
++              {
++                auto c = item.find (':');
++                if (c != std::string::npos) sched.emplace_back (atof (item.substr (0, c).c_str ()), atol (item.substr (c + 1).c_str ()));
++              }
++          }
++      }
++    if (sched.empty ()) return fixed;
++    double now = Simulator::Now ().GetSeconds ();
++    long v = sched.front ().second;
++    for (auto &p : sched) if (now >= p.first) v = p.second;
 +    return v;
 +  }
 +
    NS_LOG_COMPONENT_DEFINE("CABasicService");
  
    CABasicService::~CABasicService() {
-@@ -457,6 +468,12 @@
+@@ -457,6 +492,12 @@
    void
    CABasicService::checkCamConditions()
    {
@@ -50,7 +74,7 @@
      int64_t now=computeTimestampUInt64 ()/NANO_TO_MILLI;
      CABasicService_error_t cam_error;
      bool condition_verified=false;
-@@ -1013,6 +1030,7 @@
+@@ -1013,6 +1054,7 @@
      dataRequest.lenght = packet->GetSize ();
      dataRequest.data = packet;
      std::tuple<GNDataConfirm_t, MessageId_t> status = m_btp->sendBTP(dataRequest, 0, MessageId_cam);

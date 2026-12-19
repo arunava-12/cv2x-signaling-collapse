@@ -1,0 +1,10 @@
+#!/bin/bash
+# Usage: dataset_run.sh RUN_ID VEHICLES SCHEDULE PORT [SIMTIME]
+# One dataset run: ring scenario, 10 MHz, sensing on, time-varying CAM schedule, per-packet logs.
+export PATH=$HOME/.local/bin:$PATH
+id=$1; n=$2; sched=$3; port=$4; T=${5:-60}
+R=$HOME/runs/dataset/$id; mkdir -p "$R"
+printf "run_id,vehicles,schedule,sim_time_s,bandwidth_MHz,rri_ms\n%s,%s,\"%s\",%s,10,20\n" "$id" "$n" "$sched" "$T" > "$R/meta.csv"
+cd ~/ms-van3t/ns-3-dev
+./ns3 run --no-build "cv2x-nr-checks --sumo-gui=false --met-sup=true --enableSensing=true --slProbResourceKeep=0.8 --skip-idle=true --simTime=$T --bandwidthBandSl=100 --cam-schedule=$sched --prr-timeout=0.5 --sumo-port=$port --sumo-folder=$HOME/scenarios/ring_$n/ --mob-trace=cars.rou.xml --sumo-config=$HOME/scenarios/ring_$n/map.sumo.cfg --resel-log=$R/resel.csv --pkt-log=$R/pkt.csv --veh-map=$R/map.csv --csv-log-cumulative=$R/cum" > "$R/log.txt" 2>&1
+echo EXIT=$? >> "$R/log.txt"
