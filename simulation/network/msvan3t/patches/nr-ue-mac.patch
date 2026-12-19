@@ -1,0 +1,282 @@
+--- a/src/nr/model/nr-ue-mac.h	2026-12-19 12:42:01.651542763 +0530
++++ b/src/nr/model/nr-ue-mac.h	2026-12-19 13:06:19.884568173 +0530
+@@ -1116,6 +1116,14 @@
+    * SlPsschUeMacStatParameters (see nr-sl-phy-mac-common.h)
+    */
+   TracedCallback<SlPsschUeMacStatParameters> m_slPsschScheduling; //!< NR SL PSCCH scheduling trace source
++  /**
++   * cv2x-signaling-collapse: fired at every SPS keep/reselect decision.
++   * Args: IMSI, destination L2 id, event (0 kept, 1 reselected, 2 reselection found no resources,
++   * 3 initial selection), candidate slots after sensing, candidate slots after filtering own grants.
++   */
++  TracedCallback<uint64_t, uint32_t, uint8_t, uint32_t, uint32_t> m_slReselectionTrace;
++  bool m_skipIdleSelection {false}; //!< see attribute SkipIdleResourceSelection
++  bool HasNrSlDataForDst (uint32_t dstL2Id) const; //!< any buffered SL data for this destination?
+ 
+   /**
+    * Trace information regarding RLC PDU reception from MAC
+--- a/src/nr/model/nr-ue-mac.cc	2026-12-19 12:42:01.651110181 +0530
++++ b/src/nr/model/nr-ue-mac.cc	2026-12-19 13:13:33.491550008 +0530
+@@ -43,6 +43,11 @@
+ #include "nr-sl-mac-pdu-tag.h"
+ #include "ns3/lte-rlc-tag.h"
+ #include <algorithm>
++#include <tuple>
++#include <set>
++#include <cstdlib>
++#include <iostream>
++#include <unordered_map>
+ #include <bitset>
+ 
+ namespace ns3 {
+@@ -307,6 +312,12 @@
+                      "Ue MAC Control Messages Traces.",
+                      MakeTraceSourceAccessor (&NrUeMac::m_macTxedCtrlMsgsTrace),
+                      "ns3::NrMacRxTrace::TxedUeMacCtrlMsgsTracedCallback")
++    .AddAttribute ("SkipIdleResourceSelection",
++                   "cv2x-signaling-collapse: only run SPS keep/reselect for a destination when it has "
++                   "buffered data (avoids re-running selection every slot for idle UEs)",
++                   BooleanValue (false),
++                   MakeBooleanAccessor (&NrUeMac::m_skipIdleSelection),
++                   MakeBooleanChecker ())
+     .AddAttribute ("EnableSensing",
+                    "Flag to enable NR Sidelink resource selection based on sensing; otherwise, use random selection",
+                    BooleanValue (false),
+@@ -376,6 +387,10 @@
+                      "Information regarding NR SL PSSCH UE scheduling",
+                      MakeTraceSourceAccessor (&NrUeMac::m_slPsschScheduling),
+                      "ns3::SlPsschUeMacStatParameters::TracedCallback")
++    .AddTraceSource ("SlResourceReselection",
++                     "SPS keep/reselect decision (cv2x-signaling-collapse)",
++                     MakeTraceSourceAccessor (&NrUeMac::m_slReselectionTrace),
++                     "ns3::NrUeMac::SlReselectionTracedCallback")
+     .AddTraceSource ("RxRlcPduWithTxRnti",
+                      "PDU received trace also exporting TX UE RNTI in SL.",
+                      MakeTraceSourceAccessor (&NrUeMac::m_rxRlcPduWithTxRnti),
+@@ -1327,6 +1342,28 @@
+ 
+       NS_LOG_DEBUG ("Size of allSensingData " << allSensingData.size ());
+ 
++      // cv2x-signaling-collapse (perf, exact): index every predicted sensed transmission by its
++      // absolute slot, remembering (SCI index, position in its list) to replay matches in the
++      // original traversal order.
++      struct SensRef { uint32_t sciIdx; uint32_t futIdx; const SlotSensingData *data; };
++      std::unordered_map<uint64_t, std::vector<SensRef>> sensIndex;
++      uint64_t maxSensSlot = 0;
++      {
++        uint32_t sciIdx = 0;
++        for (const auto &lst : allSensingData)
++          {
++            uint32_t futIdx = 0;
++            for (const auto &tx : lst)
++              {
++                uint64_t slot = tx.sfn.Normalize ();
++                sensIndex[slot].push_back ({sciIdx, futIdx, &tx});
++                maxSensSlot = std::max (maxSensSlot, slot);
++                ++futIdx;
++              }
++            ++sciIdx;
++          }
++      }
++
+       //step 5 point 1: We don't need to implement it since we only sense those
+       //slots at which this UE does not transmit. This is due to the half
+       //duplex nature of the PHY.
+@@ -1341,56 +1378,119 @@
+           while (itCandSsResoA != nrCandSsResoA.end ())
+             {
+               bool erased = false;
+-              // calculate all proposed transmissions of current candidate resource
+-              std::list <NrSlUeMacSchedSapProvider::NrSlSlotInfo> listFutureCands;
++              // cv2x-signaling-collapse (perf, exact): equivalent to the original
++              // for (sensed SCI) { for (candidate repetition i) { for (predicted tx) { ... } } }
++              // traversal, but only visits slot matches. Repetitions beyond the last predicted
++              // sensed transmission cannot match and are skipped.
+               uint16_t pPrimeRsvpTx = m_slTxPool->GetResvPeriodInSlots (GetBwpId (),
+                                                                         m_poolId,
+                                                                         m_pRsvpTx,
+                                                                         m_nrSlUePhySapProvider->GetSlotPeriod ());
++              std::vector<std::tuple<uint32_t, uint32_t, uint32_t, const SlotSensingData *>> matches;
+               for (uint16_t i = 0; i < m_cResel; i++)
+                 {
+-                  auto slAlloc = *itCandSsResoA;
+-                  slAlloc.sfn.Add (i * pPrimeRsvpTx);
+-                  listFutureCands.emplace_back (slAlloc);
++                  auto futSfn = itCandSsResoA->sfn;
++                  futSfn.Add (i * pPrimeRsvpTx);
++                  uint64_t slot = futSfn.Normalize ();
++                  if (slot > maxSensSlot)
++                    {
++                      break;
++                    }
++                  auto itIdx = sensIndex.find (slot);
++                  if (itIdx == sensIndex.end ())
++                    {
++                      continue;
++                    }
++                  for (const auto &ref : itIdx->second)
++                    {
++                      matches.emplace_back (ref.sciIdx, i, ref.futIdx, ref.data);
++                    }
+                 }
+-              // Traverse over all the possible transmissions of each sensed SCI
+-              for (const auto &itSensedData:allSensingData)
++              std::sort (matches.begin (), matches.end (),
++                         [] (const auto &a, const auto &b) {
++                           return std::make_tuple (std::get<0> (a), std::get<1> (a), std::get<2> (a))
++                                  < std::make_tuple (std::get<0> (b), std::get<1> (b), std::get<2> (b));
++                         });
++              // ---- CV2X_VERIFY_SENSING: run the original algorithm on a copy and compare ----
++              static long s_verifyLeft = getenv ("CV2X_VERIFY_SENSING") ? atol (getenv ("CV2X_VERIFY_SENSING")) : 0;
++              static long s_verifyDone = 0, s_verifyMismatch = 0, s_verifyNonTrivial = 0, s_verifyErased = 0;
++              bool refErased = false;
++              std::set<uint8_t> refOcc;
++              static long s_verifyStride = 0;
++              bool doVerify = s_verifyLeft > 0 && (s_verifyStride++ % 50 == 0);
++              if (doVerify)
+                 {
+-                  // for all proposed transmissions of current candidate resource
+-                  for (auto &itFutureCand:listFutureCands)
++                  --s_verifyLeft;
++                  auto cand = *itCandSsResoA;
++                  for (const auto &itSensedData : allSensingData)
+                     {
+-                      for (const auto &itFutureSensTx:itSensedData)
++                      for (uint16_t i = 0; i < m_cResel && !refErased; i++)
+                         {
+-                          if (itFutureCand.sfn.Normalize () == itFutureSensTx.sfn.Normalize ())
++                          auto fut = cand.sfn;
++                          fut.Add (i * pPrimeRsvpTx);
++                          for (const auto &tx : itSensedData)
+                             {
+-                              uint16_t lastSbChInPlusOne = itFutureSensTx.sbChStart + itFutureSensTx.sbChLength;
+-                              for (uint8_t i = itFutureSensTx.sbChStart; i < lastSbChInPlusOne; i++)
+-                                {
+-                                  NS_LOG_DEBUG (this << " Overlapped Slot " << itCandSsResoA->sfn.Normalize () << " occupied " << +itFutureSensTx.sbChLength << " subchannels index " << +itFutureSensTx.sbChStart);
+-                                  itCandSsResoA->occupiedSbCh.insert (i);
+-                                }
+-                              if (itCandSsResoA->occupiedSbCh.size () == GetTotalSubCh (m_poolId))
++                              if (fut.Normalize () == tx.sfn.Normalize ())
+                                 {
+-                                  if(itFutureSensTx.slRsrp > rsrpThrehold)
++                                  for (uint8_t k = tx.sbChStart; k < tx.sbChStart + tx.sbChLength; k++)
+                                     {
+-                                      itCandSsResoA = nrCandSsResoA.erase (itCandSsResoA);
+-                                      erased = true;
+-                                      NS_LOG_DEBUG ("Absolute slot number " << itFutureCand.sfn.Normalize () << " erased. Its rsrp : " << itFutureSensTx.slRsrp << " Threshold : " << rsrpThrehold);
+-                                      //stop traversing over sensing data as we have
+-                                      //already found the slot to exclude.
+-                                      break; // break for (const auto &itFutureSensTx:listFutureSensTx)
++                                      cand.occupiedSbCh.insert (k);
++                                    }
++                                  if (cand.occupiedSbCh.size () == GetTotalSubCh (m_poolId) && tx.slRsrp > rsrpThrehold)
++                                    {
++                                      refErased = true;
++                                      break;
+                                     }
+                                 }
+                             }
+                         }
+-                      if (erased)
++                      if (refErased)
+                         {
+-                          break; // break for (const auto &itFutureCand:listFutureCands)
++                          break;
+                         }
+                     }
+-                  if (erased)
++                  refOcc = cand.occupiedSbCh;
++                }
++              const auto occBefore = itCandSsResoA->occupiedSbCh;
++              for (const auto &m : matches)
++                {
++                  const SlotSensingData &itFutureSensTx = *std::get<3> (m);
++                  uint16_t lastSbChInPlusOne = itFutureSensTx.sbChStart + itFutureSensTx.sbChLength;
++                  for (uint8_t i = itFutureSensTx.sbChStart; i < lastSbChInPlusOne; i++)
+                     {
+-                      break; // break for (const auto &itSensedSlot:allSensingData)
++                      itCandSsResoA->occupiedSbCh.insert (i);
++                    }
++                  if (itCandSsResoA->occupiedSbCh.size () == GetTotalSubCh (m_poolId))
++                    {
++                      if (itFutureSensTx.slRsrp > rsrpThrehold)
++                        {
++                          itCandSsResoA = nrCandSsResoA.erase (itCandSsResoA);
++                          erased = true;
++                          break;
++                        }
++                    }
++                }
++              if (doVerify)
++                {
++                  ++s_verifyDone;
++                  if (!matches.empty ())
++                    {
++                      ++s_verifyNonTrivial;
++                    }
++                  if (refErased)
++                    {
++                      ++s_verifyErased;
++                    }
++                  bool same = (refErased == erased) && (erased || refOcc == itCandSsResoA->occupiedSbCh);
++                  if (!same)
++                    {
++                      ++s_verifyMismatch;
++                    }
++                  if (s_verifyLeft == 0 || !same)
++                    {
++                      std::cerr << "VERIFY-SENSING checked=" << s_verifyDone << " mismatches=" << s_verifyMismatch
++                                << " with_slot_matches=" << s_verifyNonTrivial << " excluded_by_reference=" << s_verifyErased
++                                << " matches_this_cand=" << matches.size () << " occBefore=" << occBefore.size () << std::endl;
+                     }
+                 }
+               if (!erased)
+@@ -1426,6 +1526,20 @@
+   return nrCandSsResoA;
+ }
+ 
++bool
++NrUeMac::HasNrSlDataForDst (uint32_t dstL2Id) const
++{
++  for (const auto &it : m_nrSlBsrReceived)
++    {
++      if (it.first.dstL2Id == dstL2Id
++          && (it.second.txQueueSize > 0 || it.second.retxQueueSize > 0 || it.second.statusPduSize > 0))
++        {
++          return true;
++        }
++    }
++  return false;
++}
++
+ std::list<SlotSensingData>
+ NrUeMac::GetFutSlotsBasedOnSens (SensingData sensedData)
+ {
+@@ -1640,6 +1754,11 @@
+         {
+           for (const auto &itDst : m_sidelinkTxDestinations)
+             {
++              // cv2x-signaling-collapse: resource (re)selection is triggered by data to send
++              if (m_skipIdleSelection && !HasNrSlDataForDst (itDst.first))
++                {
++                  continue;
++                }
+               const auto itGrantInfo = m_grantInfo.find (itDst.first);
+               bool foundDest = itGrantInfo != m_grantInfo.end () ? true : false;
+               if (foundDest)
+@@ -1662,6 +1781,7 @@
+                       //keeping the resource, reassign the same sidelink resource re-selection
+                       //counter we chose while creating the fresh grant
+                       itGrantInfo->second.slResoReselCounter = itGrantInfo->second.prevSlResoReselCounter;
++                      m_slReselectionTrace (m_imsi, itDst.first, 0, 0, 0);
+                       continue;
+                     }
+                   else
+@@ -1690,6 +1810,7 @@
+               //another if here because FilterTxOpportunities will return an empty
+               //list.
+               auto filteredReso = FilterTxOpportunities (availbleReso);
++              m_slReselectionTrace (m_imsi, itDst.first, !foundDest ? 3 : (filteredReso.empty () ? 2 : 1), availbleReso.size (), filteredReso.size ());
+               if (!filteredReso.empty ())
+                 {
+                   //we ask the scheduler for resources only if the filtered list is not empty.

@@ -28,11 +28,27 @@ export PATH=$HOME/.local/bin:$PATH; cd ~/ms-van3t/ns-3-dev
 ```
 (Note the different time flags: `--sim-time` for LTE, `--simTime` for NR.) Results: `results/msvan3t_smoke_test.csv`.
 
-## NR checks (2026-12-19)
+## Our patches and test program (2026-12-19)
 
-- `patches/nr-ue-mac-reselection-trace.patch` — adds trace source `SlResourceReselection` to `src/nr/model/nr-ue-mac.{h,cc}`.
-  Apply inside `~/ms-van3t/ns-3-dev`: `patch -p1 < nr-ue-mac-reselection-trace.patch`.
-- `cv2x-nr-checks.cc` — copy to `~/ms-van3t/ns-3-dev/scratch/`. Based on `v2v-congestion-nrv2x.cc`, adds
-  `--resel-log`, `--cbr-log`, `--txpower-change`, `--change-at`, a once-per-second progress line on stderr,
-  and the missing `setNodeContainer` call that CBR needs.
-- ⚠️ `--enableSensing=true` is currently impractically slow (see `docs/decisions.md`, check 6).
+Apply inside `~/ms-van3t/ns-3-dev` after building (then `./ns3 build`):
+
+```bash
+patch -p1 < patches/nr-ue-mac.patch               # reselection trace + sensing speed-up + SkipIdleResourceSelection
+patch -p1 < patches/metric-supervisor-cbr.patch   # CBR bookkeeping fix
+cp cv2x-nr-checks.cc scratch/
+```
+
+`cv2x-nr-checks` options (besides the upstream `v2v-congestion-nrv2x` ones): `--resel-log`, `--cbr-log`,
+`--txpower-change`, `--change-at`, `--skip-idle`, `--sumo-port` (distinct per parallel run), `--sumo-seed`.
+Prints `PROGRESS sim_s=… wall_s=…` to stderr every simulated second.
+
+Recommended sensing run:
+
+```bash
+./ns3 run --no-build "cv2x-nr-checks --sumo-gui=false --met-sup=true --enableSensing=true \
+  --slProbResourceKeep=0.8 --skip-idle=true --simTime=30 --sumo-port=3410 \
+  --resel-log=$HOME/runs/resel.csv --cbr-log=$HOME/runs/cbr.csv --csv-log-cumulative=$HOME/runs/cum"
+```
+
+Exactness self-check of the sensing speed-up: prefix with `CV2X_VERIFY_SENSING=600` (compares against the original
+algorithm on every 50th candidate, prints `VERIFY-SENSING … mismatches=…`).

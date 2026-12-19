@@ -53,14 +53,27 @@ high setup risk on Apple Silicon), 5G-LENA alone (ms-van3t already wraps it and 
 | 1 | Build ms-van3t on Ubuntu 22.04 arm64 | ✅ Built in OrbStack (`simulation/network/msvan3t/`). Needed gRPC 1.60 from source; ms-van3t's dependency step fails on arm64 |
 | 2 | Run a sidelink example with SUMO, get PDR + latency | ✅ LTE-V2X Mode 4: PRR 0.987, 16.2 ms. NR-V2X Mode 2: PRR 0.983, 12.3 ms (30 s sim, ~10–13 s wall time). `results/msvan3t_smoke_test.csv` |
 | 3 | Log each SPS reselection | ✅ NR: new trace source `SlResourceReselection` in `NrUeMac` (patch in `simulation/network/msvan3t/patches/`), logged by `cv2x-nr-checks.cc`. Records kept / reselected / no-resources / initial, plus candidate counts after sensing. LTE location known but not patched |
-| 4 | CBR measured | ⚠️ NR CBR works only after a fix (upstream example never calls `setNodeContainer`, and the assert that would catch it is compiled out). **Model limitation:** ms-van3t's NR CBR counts every transmission as busy for *every* other vehicle regardless of distance/received power — a network-wide load figure, not per-vehicle CBR. Per-region features need a proper S-RSSI-based CBR |
-| 5 | Change a parameter at run time | ✅ Tx power changed at t=15 s via `Config::Set` (sensing off, 30 s): PRR 0.979 → 0.937, latency 11.5 → 15.4 ms vs baseline. Same mechanism works for any attribute |
-| 6 | Sensing-based selection performance | ❌ **Blocker.** Both ms-van3t NR examples ship with `enableSensing=false` (random selection, not 3GPP sensing). With sensing on (106 UEs, congestion map) the run did not pass sim-second 3 in 4 min (>200× slower than without sensing). All stack samples in `NrUeMac::GetNrSlTxOpportunities`, called every slot by every UE without a grant (also seen as ~8.4 M repeated "initial selection" events in a 30 s run) |
+| 4 | CBR measured | ⚠️ Fixed two upstream bugs (missing `setNodeContainer`; `checkCBR` dropped idle nodes forever, so CBR was always empty when vehicles join late) — `patches/metric-supervisor-cbr.patch`. **Still not real CBR:** it sums *every other* vehicle's airtime regardless of distance, so values exceed 1 (mean 2 → 15 as traffic grows over 15 s). Usable as a network-load indicator only; a per-vehicle S-RSSI-based CBR is still needed |
+| 5 | Change a parameter at run time | ✅ Tx power 23 → 0 dBm at t=15 s (sensing on, 30 s): PRR 0.975 → 0.935, latency 11.1 → 14.8 ms vs baseline |
+| 6 | Sensing-based selection performance | ✅ **Fixed** (`patches/nr-ue-mac.patch`). (1) Exact speed-up of `GetNrSlTxOpportunities`: index predicted sensed transmissions by slot, skip candidate repetitions past the last sensed slot, replay matches in original order. (2) Opt-in attribute `NrUeMac::SkipIdleResourceSelection`: no keep/reselect for destinations with no buffered data (3GPP-consistent; changes random draws for idle UEs only). Speed with sensing: >240 s → **~1.7 s wall per simulated second** (30 s sim in 51 s, 106-vehicle map) |
 
-**Next for check 6** (pick one): (a) profile `GetNrSlTxOpportunities` and stop idle UEs re-selecting every slot — the
-probable fix, but it means modifying the 5G-LENA MAC; (b) test sensing with fewer UEs / shorter sensing window to see how
-cost scales; (c) if neither works within ~1 week, fall back to WiLabV2Xsim, which is built around sensing-based SPS.
-Results without sensing are **not** valid for the research question (collapse depends on sensing behaviour).
+**Exactness check of fix (1):** with `CV2X_VERIFY_SENSING=N` the MAC also runs the original algorithm on every 50th
+candidate and compares. 30 s run: 600 checks, **0 mismatches**, 65 with slot matches, but **0 exclusions** — the
+channel was never loaded enough to exclude a slot, so the exclusion path is not yet exercised. Re-run the check on a
+denser scenario before relying on it.
+
+**Open findings from these runs:**
+- The congestion map is too light for collapse: no candidate was ever excluded by sensing, and the A/B reselection
+  logs are identical despite the Tx power change (selection is effectively random when nothing is excluded). We need
+  a much denser scenario (our SUMO highway at 150+ vehicles, smaller resource pool, or higher message rate).
+- With `slProbResourceKeep=0.8` only ~21 % of decisions were "kept" (666 kept vs 2 498 reselected) and reselections
+  run ~10 per vehicle per second — far above the 3GPP counter range (25–75 transmissions at 20 ms RRI). Upstream
+  behaviour, not caused by the fixes (same ratio with fix 1 only). Directly relevant to "excess signaling": investigate.
+- `MetricSupervisor` scores each packet 3 s after sending, so runs < ~5 s report PRR 0 and per-window PDR labels need
+  our own logging.
+- `--sumo-port` must differ for parallel runs (upstream hard-codes 3400); `--sumo-seed` added for mobility seeds.
+- One earlier 10 s run crashed with SIGSEGV at the very end; not reproduced in later 15 s / 30 s runs. Watch for it.
+
 
 **Emerging recommendation:** use **NR-V2X Mode 2** as the main technology (CBR already measured, a
 `v2v-congestion-nrv2x` example exists, it is the current 3GPP sidelink). Keep LTE Mode 4 as comparison only.

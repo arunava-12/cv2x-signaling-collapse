@@ -286,11 +286,18 @@ main (int argc, char *argv[])
   std::string cbrLog = "";
   double txPowerChange = -1000;  // dBm; -1000 = no change
   double changeAt = 0;           // s
+  bool skipIdle = false;
+  uint32_t sumoPort = 3400;
+  int sumoSeed = 10;
   cmd.AddValue ("resel-log", "CSV file for SPS keep/reselect events", reselLog);
   cmd.AddValue ("cbr-log", "CSV file for per-vehicle CBR", cbrLog);
   cmd.AddValue ("txpower-change", "New Tx power [dBm] applied mid-run", txPowerChange);
   cmd.AddValue ("change-at", "Time [s] of the Tx power change", changeAt);
+  cmd.AddValue ("skip-idle", "NrUeMac::SkipIdleResourceSelection", skipIdle);
+  cmd.AddValue ("sumo-port", "TraCI port (use distinct ports for parallel runs)", sumoPort);
+  cmd.AddValue ("sumo-seed", "SUMO random seed (mobility)", sumoSeed);
   cmd.Parse (argc, argv);
+  Config::SetDefault ("ns3::NrUeMac::SkipIdleResourceSelection", BooleanValue (skipIdle));
 
   if (verbose)
     {
@@ -689,11 +696,11 @@ main (int argc, char *argv[])
   sumoClient->SetAttribute ("SynchInterval", TimeValue (Seconds (sumo_updates)));
   sumoClient->SetAttribute ("StartTime", TimeValue (Seconds (0.0)));
   sumoClient->SetAttribute ("SumoGUI", BooleanValue (sumo_gui));
-  sumoClient->SetAttribute ("SumoPort", UintegerValue (3400));
+  sumoClient->SetAttribute ("SumoPort", UintegerValue (sumoPort));
   sumoClient->SetAttribute ("PenetrationRate", DoubleValue (penetrationRate));
   sumoClient->SetAttribute ("SumoLogFile", BooleanValue (false));
   sumoClient->SetAttribute ("SumoStepLog", BooleanValue (false));
-  sumoClient->SetAttribute ("SumoSeed", IntegerValue (10));
+  sumoClient->SetAttribute ("SumoSeed", IntegerValue (sumoSeed));
 
   std::string sumo_additional_options = "--verbose true";
 

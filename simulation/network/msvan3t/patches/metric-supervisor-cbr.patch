@@ -1,0 +1,34 @@
+--- a/src/automotive/model/Measurements/MetricSupervisor.cc	2026-12-19 13:15:30.518049165 +0530
++++ b/src/automotive/model/Measurements/MetricSupervisor.cc	2026-12-19 13:15:30.518199831 +0530
+@@ -41,6 +41,8 @@
+ std::unordered_map<std::string, std::pair<Time, WifiPhyState>> nodeLastState80211p;
+ std::unordered_map<std::string, Time> nodeDurationStateNr;
+ Time lastCBRCheck = Time(-1.0);
++// cv2x-signaling-collapse: every node registered for NR CBR, so the per-window tables can be re-seeded
++std::vector<std::string> cbrNodesNr;
+ 
+ TypeId
+ MetricSupervisor::GetTypeId ()
+@@ -704,6 +706,14 @@
+   if(m_channel_technology == "Nr")
+     {
+       nodeDurationStateNr.clear();
++      // cv2x-signaling-collapse fix: upstream only re-added nodes that were mid-transmission, so
++      // nodes idle at a check (e.g. all of them before vehicles enter SUMO) were dropped forever
++      // and CBR stayed empty. Re-seed every registered node.
++      for (const auto &id : cbrNodesNr)
++        {
++          currentBusyCBR[id] = Time (0);
++          nodeDurationStateNr[id] = Time (0);
++        }
+       for(auto it : nextTimeToAddNr)
+         {
+           currentBusyCBR[it.first] = it.second;
+@@ -787,6 +797,7 @@
+           Config::Connect(var, MakeCallback(&storeCBRNr));
+           currentBusyCBR[std::to_string (node->GetId())] = Time(0);
+           nodeDurationStateNr[std::to_string (node->GetId())] = Time(0);
++          cbrNodesNr.push_back (std::to_string (node->GetId()));
+         }
+     }
+ 
