@@ -1,5 +1,5 @@
 --- a/src/automotive/model/Measurements/MetricSupervisor.cc	2026-12-19 13:15:30.518049165 +0530
-+++ b/src/automotive/model/Measurements/MetricSupervisor.cc	2026-12-19 13:15:30.518199831 +0530
++++ b/src/automotive/model/Measurements/MetricSupervisor.cc	2026-12-19 13:18:48.506865863 +0530
 @@ -41,6 +41,8 @@
  std::unordered_map<std::string, std::pair<Time, WifiPhyState>> nodeLastState80211p;
  std::unordered_map<std::string, Time> nodeDurationStateNr;
@@ -24,7 +24,19 @@
        for(auto it : nextTimeToAddNr)
          {
            currentBusyCBR[it.first] = it.second;
-@@ -787,6 +797,7 @@
+@@ -768,8 +778,9 @@
+   NS_ASSERT_MSG (m_simulation_time > 0, "Simulation time must be greater than 0");
+ 
+   NS_ASSERT_MSG (m_node_container.GetN() != 0, "The Node container must be filled before the CBR checking.");
+-  uint8_t i = 0;
+-  uint8_t nodes_to_check = num_nodes == -1 ? m_node_container.GetN() : num_nodes;
++  // cv2x-signaling-collapse fix: uint8_t wrapped above 255 nodes
++  uint32_t i = 0;
++  uint32_t nodes_to_check = num_nodes == -1 ? m_node_container.GetN() : num_nodes;
+   for(; i < nodes_to_check; i++)
+     {
+       Ptr<Node> node = m_node_container.Get (i);
+@@ -787,6 +798,7 @@
            Config::Connect(var, MakeCallback(&storeCBRNr));
            currentBusyCBR[std::to_string (node->GetId())] = Time(0);
            nodeDurationStateNr[std::to_string (node->GetId())] = Time(0);

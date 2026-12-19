@@ -62,10 +62,46 @@ candidate and compares. 30 s run: 600 checks, **0 mismatches**, 65 with slot mat
 channel was never loaded enough to exclude a slot, so the exclusion path is not yet exercised. Re-run the check on a
 denser scenario before relying on it.
 
+### Dense scenario sweep (2026-12-19) — `results/msvan3t_density_sweep.csv`
+
+2 km geo-referenced ring, 3 lanes each way, all vehicles present from t=0 (`simulation/sumo/build_ring_msvan3t.py`);
+NR Mode 2, sensing on, `slProbResourceKeep=0.8`, skip-idle, 20 s, metrics after a 5 s warm-up.
+
+| Vehicles | Band | PRR | Latency | Mean / min candidates left after sensing (of 80) | Reselections / UE / s | Kept |
+|---|---|---|---|---|---|---|
+| 50 | 40 MHz | 0.886 | 13.2 ms | 80 / 80 | 0.23 | 77 % |
+| 100 | 40 MHz | 0.885 | 13.4 ms | 80 / 80 | 0.22 | 78 % |
+| 200 | 40 MHz | 0.878 | 14.2 ms | 80 / 79 | 0.23 | 77 % |
+| 250 | 40 MHz | 0.883 | 14.3 ms | 80 / 78 | 0.23 | 78 % |
+| 100 | 10 MHz | 0.865 | 16.3 ms | 56 / 36 | 0.22 | 78 % |
+| 200 | 10 MHz | **0.821** | **21.3 ms** | **39 / 17** | 0.23 | 77 % |
+
+Findings:
+1. **Degradation appears only with a realistic (10 MHz) pool.** At 40 MHz the channel never fills (≤ 2 slots excluded).
+   At 10 MHz, 200 vehicles: PRR −6 points, latency +60 %, and sensing leaves as few as 17 of 80 candidates — just above
+   the 20 % floor (16) where the standard starts raising the RSRP threshold. That threshold-raising regime is where
+   "collapse" should start; we are at its edge.
+2. **Exactness of the sensing speed-up is now fully verified:** 600 checks at 200 vehicles / 10 MHz, 0 mismatches,
+   286 of them exercising the exclusion path.
+3. **Reselection rate does not react to load** (0.22–0.23 per UE per second everywhere; ~77 % kept, consistent with
+   `slProbResourceKeep=0.8`). In this model reselection is driven only by the counter, not by collisions — 5G-LENA
+   does not appear to implement Rel-16 re-evaluation / pre-emption, the mechanisms that would make reselections grow
+   with contention. **This matters for the research definition:** the "collisions → more reselections" feedback loop
+   cannot emerge unless we implement re-evaluation (or define signaling overhead differently). Discuss with guide.
+   The earlier ~10 reselections/UE/s on the upstream congestion map did not reproduce here — likely a property of
+   that map/app; not investigated further.
+4. **Hard limit: ≤ 255 vehicles per simulation.** 5G-LENA identifies senders by the 8-bit SCI 2-A source ID only
+   (3GPP combines it with 16 MAC-header bits). Above 255, IDs alias; at 400 vehicles the receiver crashed
+   (`NrSlBwpManagerUe::DoReceiveNrSlRlcPdu`). Fix candidate: carry the full 24-bit source ID in a packet tag.
+   Until then, raise load via bandwidth / message rate, not vehicle count.
+5. **ms-van3t's NR "load" metric ignores bandwidth** (identical at 10 and 40 MHz) — further confirmation it is
+   summed airtime, not CBR.
+6. **Cost:** with sensing, 200 vehicles ≈ 18 s wall per simulated second, 250 vehicles ≈ 28 s (one core each);
+   9 runs fit in parallel. A 60 s run at 200 vehicles ≈ 18 min.
+7. Only ~70 % of vehicles transmit (`active_ues`), presumably the default penetration rate — check `penetrationRate`.
+
 **Open findings from these runs:**
-- The congestion map is too light for collapse: no candidate was ever excluded by sensing, and the A/B reselection
-  logs are identical despite the Tx power change (selection is effectively random when nothing is excluded). We need
-  a much denser scenario (our SUMO highway at 150+ vehicles, smaller resource pool, or higher message rate).
+- The congestion map is too light for collapse (no candidate ever excluded) — addressed by the dense sweep above.
 - With `slProbResourceKeep=0.8` only ~21 % of decisions were "kept" (666 kept vs 2 498 reselected) and reselections
   run ~10 per vehicle per second — far above the 3GPP counter range (25–75 transmissions at 20 ms RRI). Upstream
   behaviour, not caused by the fixes (same ratio with fix 1 only). Directly relevant to "excess signaling": investigate.

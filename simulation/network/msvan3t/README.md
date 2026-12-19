@@ -52,3 +52,15 @@ Recommended sensing run:
 
 Exactness self-check of the sensing speed-up: prefix with `CV2X_VERIFY_SENSING=600` (compares against the original
 algorithm on every 50th candidate, prints `VERIFY-SENSING … mismatches=…`).
+
+## Dense ring scenarios and sweep
+
+```bash
+python3 build_ring_msvan3t.py ~/scenarios 50 100 200 250      # from simulation/sumo/, run inside Ubuntu
+./ns3 run --no-build "cv2x-nr-checks --sumo-gui=false --met-sup=true --enableSensing=true --slProbResourceKeep=0.8 \
+  --skip-idle=true --simTime=20 --bandwidthBandSl=100 --sumo-port=3630 \
+  --sumo-folder=$HOME/scenarios/ring_200/ --mob-trace=cars.rou.xml --sumo-config=$HOME/scenarios/ring_200/map.sumo.cfg \
+  --resel-log=$HOME/runs/x_resel.csv --cbr-log=$HOME/runs/x_cbr.csv --csv-log-cumulative=$HOME/runs/x_cum"
+python3 summarise_runs.py ~/runs x:200:10
+```
+`bandwidthBandSl` is in 100 kHz units (100 = 10 MHz). Keep vehicles ≤ 255 (8-bit SCI source ID limit).
