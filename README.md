@@ -57,7 +57,7 @@ Local inference continues between FL rounds.
 | # | Phase | Status |
 | --- | --- | --- |
 | 1 | Literature review & problem definition | **in progress** — spec, lit table (`docs/literature/`), guide summary |
-| 2 | Simulation setup | SUMO highway scenarios working; ms-van3t recommended, awaiting sign-off + hands-on checks |
+| 2 | Simulation setup | SUMO scenarios working; ms-van3t built and LTE + NR examples run (see `simulation/network/msvan3t/`); checks 3–5 pending |
 | 3 | Dataset generation | not started |
 | 4 | ML models | labelling utilities started (`preprocessing/labeling.py`) |
 | 5 | Federated Learning | not started |

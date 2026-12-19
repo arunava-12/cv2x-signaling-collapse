@@ -48,12 +48,17 @@ high setup risk on Apple Silicon), 5G-LENA alone (ms-van3t already wraps it and 
 
 ### Hands-on checks before final sign-off (Phase 2, week 3)
 
-1. Build ms-van3t in an Ubuntu 22.04 arm64 VM/container (needs Docker Desktop/OrbStack or UTM; none installed yet).
-2. Run a sample C-V2X Mode 4 application with SUMO and get PDR + latency out.
-3. Find where SPS reselection happens in `src/cv2x` and add a log line per reselection.
-4. Confirm CBR is measured (or add it).
-5. Change one parameter (e.g. CAM rate or Tx power) mid-run from application code.
-If 1–3 fail after ~1 week of effort, switch to the fallback.
+| # | Check | Status (2026-12-19) |
+|---|---|---|
+| 1 | Build ms-van3t on Ubuntu 22.04 arm64 | ✅ Built in OrbStack (`simulation/network/msvan3t/`). Needed gRPC 1.60 from source; ms-van3t's dependency step fails on arm64 |
+| 2 | Run a sidelink example with SUMO, get PDR + latency | ✅ LTE-V2X Mode 4: PRR 0.987, 16.2 ms. NR-V2X Mode 2: PRR 0.983, 12.3 ms (30 s sim, ~10–13 s wall time). `results/msvan3t_smoke_test.csv` |
+| 3 | Log each SPS reselection | ❓ Located: `src/cv2x/model/cv2x_lte-ue-mac.cc` (~line 4003 `m_reselCtr = GetRndmReselectionCounter`, `m_probResourceKeep` at ~4014). Logging not added yet. NR equivalent not located yet |
+| 4 | CBR measured | ⚠️ `MetricSupervisor` has CBR for **802.11p and NR-V2X only, not LTE-V2X**. Either add LTE CBR or use NR Mode 2 |
+| 5 | Change a parameter at run time | ❓ Tx power, MCS, `pRsvp` (RRI), `probResourceKeep`, subchannels are CLI options (set per run). Mid-run change still to test |
+
+**Emerging recommendation:** use **NR-V2X Mode 2** as the main technology (CBR already measured, a
+`v2v-congestion-nrv2x` example exists, it is the current 3GPP sidelink). Keep LTE Mode 4 as comparison only.
+Confirm with the guide (see `guide-review-summary.md` Q2).
 
 Sources: github.com/ms-van3t-devs/ms-van3t; ms-van3ts-documentation.readthedocs.io; 5g-lena.cttc.es/blog/16;
 Ali et al., IEEE Access 2021 (doi 10.1109/ACCESS.2021.3090855); cs.ucc.ie/cv2x; McCarthy et al., arXiv:2103.13212;
