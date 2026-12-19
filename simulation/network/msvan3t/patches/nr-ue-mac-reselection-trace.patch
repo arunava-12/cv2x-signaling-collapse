@@ -1,0 +1,44 @@
+--- a/src/nr/model/nr-ue-mac.h	2026-12-19 12:42:01.651542763 +0530
++++ b/src/nr/model/nr-ue-mac.h	2026-12-19 12:42:01.658819460 +0530
+@@ -1116,6 +1116,12 @@
+    * SlPsschUeMacStatParameters (see nr-sl-phy-mac-common.h)
+    */
+   TracedCallback<SlPsschUeMacStatParameters> m_slPsschScheduling; //!< NR SL PSCCH scheduling trace source
++  /**
++   * cv2x-signaling-collapse: fired at every SPS keep/reselect decision.
++   * Args: IMSI, destination L2 id, event (0 kept, 1 reselected, 2 reselection found no resources,
++   * 3 initial selection), candidate slots after sensing, candidate slots after filtering own grants.
++   */
++  TracedCallback<uint64_t, uint32_t, uint8_t, uint32_t, uint32_t> m_slReselectionTrace;
+ 
+   /**
+    * Trace information regarding RLC PDU reception from MAC
+--- a/src/nr/model/nr-ue-mac.cc	2026-12-19 12:42:01.651110181 +0530
++++ b/src/nr/model/nr-ue-mac.cc	2026-12-19 12:42:01.659144960 +0530
+@@ -376,6 +376,10 @@
+                      "Information regarding NR SL PSSCH UE scheduling",
+                      MakeTraceSourceAccessor (&NrUeMac::m_slPsschScheduling),
+                      "ns3::SlPsschUeMacStatParameters::TracedCallback")
++    .AddTraceSource ("SlResourceReselection",
++                     "SPS keep/reselect decision (cv2x-signaling-collapse)",
++                     MakeTraceSourceAccessor (&NrUeMac::m_slReselectionTrace),
++                     "ns3::NrUeMac::SlReselectionTracedCallback")
+     .AddTraceSource ("RxRlcPduWithTxRnti",
+                      "PDU received trace also exporting TX UE RNTI in SL.",
+                      MakeTraceSourceAccessor (&NrUeMac::m_rxRlcPduWithTxRnti),
+@@ -1662,6 +1666,7 @@
+                       //keeping the resource, reassign the same sidelink resource re-selection
+                       //counter we chose while creating the fresh grant
+                       itGrantInfo->second.slResoReselCounter = itGrantInfo->second.prevSlResoReselCounter;
++                      m_slReselectionTrace (m_imsi, itDst.first, 0, 0, 0);
+                       continue;
+                     }
+                   else
+@@ -1690,6 +1695,7 @@
+               //another if here because FilterTxOpportunities will return an empty
+               //list.
+               auto filteredReso = FilterTxOpportunities (availbleReso);
++              m_slReselectionTrace (m_imsi, itDst.first, !foundDest ? 3 : (filteredReso.empty () ? 2 : 1), availbleReso.size (), filteredReso.size ());
+               if (!filteredReso.empty ())
+                 {
+                   //we ask the scheduler for resources only if the filtered list is not empty.

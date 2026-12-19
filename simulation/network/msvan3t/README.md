@@ -27,3 +27,12 @@ export PATH=$HOME/.local/bin:$PATH; cd ~/ms-van3t/ns-3-dev
 ./ns3 run --no-build "v2v-emergencyVehicleAlert-nrv2x --simTime=30 --sumo-gui=false --met-sup=true --csv-log-cumulative=$HOME/runs/nr_cum"
 ```
 (Note the different time flags: `--sim-time` for LTE, `--simTime` for NR.) Results: `results/msvan3t_smoke_test.csv`.
+
+## NR checks (2026-12-19)
+
+- `patches/nr-ue-mac-reselection-trace.patch` — adds trace source `SlResourceReselection` to `src/nr/model/nr-ue-mac.{h,cc}`.
+  Apply inside `~/ms-van3t/ns-3-dev`: `patch -p1 < nr-ue-mac-reselection-trace.patch`.
+- `cv2x-nr-checks.cc` — copy to `~/ms-van3t/ns-3-dev/scratch/`. Based on `v2v-congestion-nrv2x.cc`, adds
+  `--resel-log`, `--cbr-log`, `--txpower-change`, `--change-at`, a once-per-second progress line on stderr,
+  and the missing `setNodeContainer` call that CBR needs.
+- ⚠️ `--enableSensing=true` is currently impractically slow (see `docs/decisions.md`, check 6).

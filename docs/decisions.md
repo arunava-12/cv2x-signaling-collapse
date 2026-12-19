@@ -52,9 +52,15 @@ high setup risk on Apple Silicon), 5G-LENA alone (ms-van3t already wraps it and 
 |---|---|---|
 | 1 | Build ms-van3t on Ubuntu 22.04 arm64 | ✅ Built in OrbStack (`simulation/network/msvan3t/`). Needed gRPC 1.60 from source; ms-van3t's dependency step fails on arm64 |
 | 2 | Run a sidelink example with SUMO, get PDR + latency | ✅ LTE-V2X Mode 4: PRR 0.987, 16.2 ms. NR-V2X Mode 2: PRR 0.983, 12.3 ms (30 s sim, ~10–13 s wall time). `results/msvan3t_smoke_test.csv` |
-| 3 | Log each SPS reselection | ❓ Located: `src/cv2x/model/cv2x_lte-ue-mac.cc` (~line 4003 `m_reselCtr = GetRndmReselectionCounter`, `m_probResourceKeep` at ~4014). Logging not added yet. NR equivalent not located yet |
-| 4 | CBR measured | ⚠️ `MetricSupervisor` has CBR for **802.11p and NR-V2X only, not LTE-V2X**. Either add LTE CBR or use NR Mode 2 |
-| 5 | Change a parameter at run time | ❓ Tx power, MCS, `pRsvp` (RRI), `probResourceKeep`, subchannels are CLI options (set per run). Mid-run change still to test |
+| 3 | Log each SPS reselection | ✅ NR: new trace source `SlResourceReselection` in `NrUeMac` (patch in `simulation/network/msvan3t/patches/`), logged by `cv2x-nr-checks.cc`. Records kept / reselected / no-resources / initial, plus candidate counts after sensing. LTE location known but not patched |
+| 4 | CBR measured | ⚠️ NR CBR works only after a fix (upstream example never calls `setNodeContainer`, and the assert that would catch it is compiled out). **Model limitation:** ms-van3t's NR CBR counts every transmission as busy for *every* other vehicle regardless of distance/received power — a network-wide load figure, not per-vehicle CBR. Per-region features need a proper S-RSSI-based CBR |
+| 5 | Change a parameter at run time | ✅ Tx power changed at t=15 s via `Config::Set` (sensing off, 30 s): PRR 0.979 → 0.937, latency 11.5 → 15.4 ms vs baseline. Same mechanism works for any attribute |
+| 6 | Sensing-based selection performance | ❌ **Blocker.** Both ms-van3t NR examples ship with `enableSensing=false` (random selection, not 3GPP sensing). With sensing on (106 UEs, congestion map) the run did not pass sim-second 3 in 4 min (>200× slower than without sensing). All stack samples in `NrUeMac::GetNrSlTxOpportunities`, called every slot by every UE without a grant (also seen as ~8.4 M repeated "initial selection" events in a 30 s run) |
+
+**Next for check 6** (pick one): (a) profile `GetNrSlTxOpportunities` and stop idle UEs re-selecting every slot — the
+probable fix, but it means modifying the 5G-LENA MAC; (b) test sensing with fewer UEs / shorter sensing window to see how
+cost scales; (c) if neither works within ~1 week, fall back to WiLabV2Xsim, which is built around sensing-based SPS.
+Results without sensing are **not** valid for the research question (collapse depends on sensing behaviour).
 
 **Emerging recommendation:** use **NR-V2X Mode 2** as the main technology (CBR already measured, a
 `v2v-congestion-nrv2x` example exists, it is the current 3GPP sidelink). Keep LTE Mode 4 as comparison only.
