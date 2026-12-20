@@ -1,18 +1,20 @@
-"""Live progress dashboard for long-running project tasks (stdlib only).
+"""Live progress dashboard for ms-van3t simulation batches (stdlib only, runs on the Mac).
 
-    python3 tools/dashboard/server.py [--port 8765] [--config tools/dashboard/tasks.json]
-    then open http://localhost:8765
+Reads the Ubuntu machine's files through OrbStack's folder (~/OrbStack/<machine>/home/<user>/runs) and the
+machine's memory/CPU through `orb`. Serves http://127.0.0.1:8765 (page) and /api/status (JSON).
 
-Two kinds of task are shown (configured in tasks.json):
-  sim_queue     an ms-van3t job queue: jobs file + queue log + run directories (dataset_queue.sh format).
-                Status, simulated-time progress, per-run and overall ETA, VM memory/CPU, and quick results
-                (mean PDR, share of degraded seconds) for finished runs.
-  progress_dir  any number of JSON progress files written by tools/progress.py, e.g. model training or FL rounds.
+What it shows, discovered automatically:
+  * batches: every RUNS/<name>_jobs.txt with RUNS/<name>_queue.log; runs live in RUNS/<name>/<run_id>/
+    (the layout written by simulation/network/msvan3t/dataset_queue.sh) -> future batches appear by themselves;
+  * other runs: any log under RUNS (two levels deep) that printed PROGRESS lines in the last 30 minutes;
+  * other tasks (dataset building, model training, ...): anything reported through tools/progress.py.
+
+Usage: python3 tools/dashboard/server.py [--machine cv2x] [--user NAME] [--port 8765]
 """
 from __future__ import annotations
 
 import argparse
-import csv
+import glob
 import json
 import os
 import re
@@ -23,276 +25,379 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent.parent
-
-# Wall-clock seconds per simulated second at 100 vehicles, per CAM interval (measured, several runs in parallel).
-# Scaled by (vehicles/100)^COST_EXP and calibrated online against runs in progress.
-BASE_COST = {100: 19.0, 50: 32.0, 20: 61.0}
-COST_EXP = 1.8
-STALE_S = 300          # minimum silence before a running run is reported as "stalled"
-PDR_BAD = 0.75         # configs/labels.yaml pdr_bad (for the quick "degraded seconds" preview)
-
-_cache: dict = {}
-_cache_lock = threading.Lock()
+PROGRESS_RE = re.compile(rb"PROGRESS sim_s=([0-9.]+) wall_s=([0-9]+)")
+SIMTIME_RE = re.compile(rb"--simTime=([0-9.]+)")
+STALL_MIN_S = 600                # "stalled": no PROGRESS line for max(10 min, 4x the run's recent seconds per step)
+OTHER_RECENT_S = 1800
+COST = {100: 1.0, 50: 1.7, 20: 3.2}   # relative wall cost per simulated second by CAM interval (measured, 100 veh)
 
 
-def expand(p: str) -> Path:
-    return Path(os.path.expandvars(os.path.expanduser(p.replace("{user}", os.environ.get("USER", "")))))
+def read_tail(path: Path, nbytes: int = 65536) -> bytes:
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - nbytes))
+            return f.read()
+    except OSError:
+        return b""
 
 
-# ---------------------------------------------------------------- simulation queue
+def read_head(path: Path, nbytes: int = 8192) -> bytes:
+    try:
+        with open(path, "rb") as f:
+            return f.read(nbytes)
+    except OSError:
+        return b""
 
-def parse_schedule(s: str) -> list[tuple[float, int]]:
+
+def parse_schedule(s: str | None) -> list[tuple[float, int]]:
     out = []
-    for item in s.split(","):
-        a, b = item.split(":")
-        out.append((float(a), int(b)))
+    for item in (s or "").split(","):
+        if ":" in item:
+            a, b = item.split(":", 1)
+            try:
+                out.append((float(a), int(b)))
+            except ValueError:
+                pass
     return out
 
 
-def phase_cost(n: int, iv: int) -> float:
-    base = BASE_COST.get(iv) or BASE_COST[min(BASE_COST, key=lambda k: abs(k - iv))]
-    return base * (n / 100.0) ** COST_EXP
+def interval_at(sched, t):
+    v = None
+    for start, iv in sched:
+        if t >= start:
+            v = iv
+    return v
 
 
-def predicted_cost(n: int, sched, t0: float, t1: float) -> float:
-    """Predicted wall seconds to simulate [t0, t1) with this schedule."""
-    pts = sched + [(1e9, 0)]
-    total = 0.0
-    for (a, iv), (b, _) in zip(pts, pts[1:]):
-        lo, hi = max(a, t0), min(b, t1)
-        if hi > lo:
-            total += (hi - lo) * phase_cost(n, iv)
+def work_units(sched, t0, t1):
+    """Schedule-weighted amount of simulation work between simulated times t0 and t1 (1 unit = 1 s at 100 ms)."""
+    if not sched:
+        return max(t1 - t0, 0.0)
+    total, t = 0.0, t0
+    while t < t1 - 1e-9:
+        step = min(1.0, t1 - t)
+        total += step * COST.get(interval_at(sched, t) or 100, 1.0)
+        t += step
     return total
 
 
-def read_progress(log: Path):
-    """(first_wall, last_wall, last_sim, finished, crashed) from a run log; reads only head and tail."""
-    if not log.exists():
-        return None
-    size = log.stat().st_size
-    with open(log, "rb") as f:
-        head = f.read(65536).decode(errors="replace")
-        f.seek(max(0, size - 65536))
-        tail = f.read().decode(errors="replace")
-    first = re.search(r"PROGRESS sim_s=([\d.]+) wall_s=(\d+)", head)
-    lasts = re.findall(r"PROGRESS sim_s=([\d.]+) wall_s=(\d+)", tail)
-    return {
-        "first_wall": int(first.group(2)) if first else None,
-        "last_wall": int(lasts[-1][1]) if lasts else None,
-        "sim_s": float(lasts[-1][0]) if lasts else 0.0,
-        "finished": "CAMS-SENT" in tail,
-        "crashed": bool(re.search(r"died with <Signals\.\w+", tail)),
-        "mtime": log.stat().st_mtime,
-    }
+class PdrCache:
+    """Incrementally aggregates pkt.csv into per-second PDR (sum received / sum expected)."""
 
+    def __init__(self):
+        self.state: dict[str, dict] = {}
+        self.lock = threading.Lock()
 
-def run_results(run_dir: Path):
-    """Quick results of a finished run (cached by file mtime): mean PDR and share of seconds with PDR < PDR_BAD."""
-    pkt = run_dir / "pkt.csv"
-    if not pkt.exists():
-        return None
-    key = (str(pkt), pkt.stat().st_mtime)
-    with _cache_lock:
-        if key in _cache:
-            return _cache[key]
-    exp, rec = {}, {}
-    with open(pkt, newline="") as f:
-        for r in csv.DictReader(f):
-            t = int(r["tx_ms"])
-            if t < 3000:
-                continue
-            w = t // 1000
-            exp[w] = exp.get(w, 0) + int(r["n_expected"])
-            rec[w] = rec.get(w, 0) + int(r["n_received"])
-    if exp:
-        last = max(exp)
-        ws = [w for w in exp if w < last]                # final second is partial
-        pdr = [rec[w] / exp[w] for w in ws if exp[w]]
-        res = {"pdr_mean": sum(pdr) / len(pdr) if pdr else None,
-               "degraded_share": sum(p < PDR_BAD for p in pdr) / len(pdr) if pdr else None,
-               "pdr_series": [round(p, 3) for p in pdr]}
-    else:
-        res = None
-    with _cache_lock:
-        _cache[key] = res
-    return res
-
-
-def vm_stats(machine: str):
-    key = ("vm", machine)
-    now = time.time()
-    with _cache_lock:
-        hit = _cache.get(key)
-        if hit and now - hit[0] < 10:
-            return hit[1]
-    try:
-        out = subprocess.run(["orb", "-m", machine, "cat", "/proc/meminfo", "/proc/loadavg", "/proc/cpuinfo"],
-                             capture_output=True, text=True, timeout=8).stdout
-        mem = {k: int(v) for k, v in re.findall(r"^(MemTotal|MemAvailable):\s+(\d+)", out, re.M)}
-        load = re.search(r"^([\d.]+) ([\d.]+) ([\d.]+) ", out, re.M)
-        res = {"mem_total_mb": mem.get("MemTotal", 0) // 1024,
-               "mem_used_mb": (mem.get("MemTotal", 0) - mem.get("MemAvailable", 0)) // 1024,
-               "load1": float(load.group(1)) if load else None,
-               "cpus": len(re.findall(r"^processor\s*:", out, re.M)), "ok": True}
-    except Exception as e:  # noqa: BLE001 - dashboard must not crash
-        res = {"ok": False, "error": str(e)}
-    with _cache_lock:
-        _cache[key] = (now, res)
-    return res
-
-
-def sim_queue_status(cfg: dict) -> dict:
-    now = time.time()
-    jobs_path, runs_dir, qlog = expand(cfg["jobs"]), expand(cfg["runs_dir"]), expand(cfg["queue_log"])
-    parallel, mem_cap = cfg.get("parallel", 5), cfg.get("mem_cap_mb", 11000)
-    started_now, failed_now, finished_queue = set(), set(), False
-    if qlog.exists():
-        text = qlog.read_text(errors="replace")
-        started_now = set(re.findall(r" start (\S+)", text))
-        failed_now = set(re.findall(r" FAILED (\S+)", text))
-        finished_queue = "queue finished" in text
-    calib_guess = cfg.get("_calib", 1.5)
-    runs = []
-    if not jobs_path.exists():
-        return {"error": f"jobs file not found: {jobs_path}", "runs": []}
-    for line in jobs_path.read_text().split("\n"):
-        if not line.strip():
-            continue
-        rid, n, sched, _port, T, seed = line.split()[:6]
-        n, T, sched_l = int(n), float(T), parse_schedule(sched)
-        p = read_progress(runs_dir / rid / "log.txt")
-        r = {"id": rid, "vehicles": n, "schedule": sched_l, "sim_time": T, "seed": int(seed),
-             "sim_s": 0.0, "elapsed_s": None, "eta_s": None, "results": None}
-        if p and p["finished"]:
-            r["status"] = "done"
-            r["sim_s"] = T
-            if p["first_wall"] and p["last_wall"]:
-                r["elapsed_s"] = p["last_wall"] - p["first_wall"]
-            r["results"] = run_results(runs_dir / rid)
-        elif rid in started_now and p:
-            r["sim_s"] = p["sim_s"]
-            r["elapsed_s"] = (now - p["first_wall"]) if p["first_wall"] else 0
-            # one simulated second can take minutes in an overload phase: allow 3x the predicted time, min STALE_S
-            next_cost = calib_guess * predicted_cost(n, sched_l, p["sim_s"], p["sim_s"] + 1)
-            fresh = now - max(p["last_wall"] or 0, p["mtime"]) < max(STALE_S, 3 * next_cost)
-            r["status"] = "failed" if (p["crashed"] or rid in failed_now) else ("running" if fresh else "stalled")
-        elif rid in failed_now:
-            r["status"] = "failed"
-        else:
-            r["status"] = "waiting" if rid in started_now else "queued"
-        runs.append(r)
-
-    # online calibration: actual / predicted wall time for observed progress
-    ratios = []
-    for r in runs:
-        if r["status"] in ("running", "done") and r["elapsed_s"] and r["sim_s"] > 3:
-            pred = predicted_cost(r["vehicles"], r["schedule"], 0, r["sim_s"])
-            if pred > 0:
-                ratios.append(r["elapsed_s"] / pred)
-    calib = sorted(ratios)[len(ratios) // 2] if ratios else 1.0
-    for r in runs:
-        if r["status"] in ("running", "queued", "waiting", "stalled"):
-            r["remaining_s"] = calib * predicted_cost(r["vehicles"], r["schedule"], r["sim_s"], r["sim_time"])
-            if r["status"] == "running":
-                r["eta_s"] = r["remaining_s"]
-        else:
-            r["remaining_s"] = 0.0
-
-    # overall ETA: list scheduling with `parallel` slots and the memory reservation rule
-    active = [(r["remaining_s"], 500 + 12 * r["vehicles"]) for r in runs if r["status"] == "running"]
-    pending = [(r["remaining_s"], 500 + 12 * r["vehicles"]) for r in runs
-               if r["status"] in ("queued", "waiting")]
-    t, slots = 0.0, list(active)
-    while pending or slots:
-        while pending and len(slots) < parallel and sum(m for _, m in slots) + pending[0][1] <= mem_cap:
-            slots.append(pending.pop(0))
-        if not slots:
-            break
-        step = min(s for s, _ in slots)
-        t += step
-        slots = [(s - step, m) for s, m in slots if s - step > 1e-6]
-    total_sim = sum(r["sim_time"] for r in runs)
-    done_sim = sum(r["sim_s"] for r in runs)
-    counts = {}
-    for r in runs:
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
-    finished = [r for r in runs if r["results"] and r["results"].get("pdr_mean") is not None]
-    return {
-        "runs": runs, "counts": counts, "total": len(runs),
-        "progress": done_sim / total_sim if total_sim else 0,
-        "eta_s": t if (pending or active) else 0, "calibration": calib,
-        "queue_finished": finished_queue,
-        "vm": vm_stats(cfg.get("machine", "cv2x")),
-        "summary": {
-            "runs_with_results": len(finished),
-            "pdr_mean": sum(r["results"]["pdr_mean"] for r in finished) / len(finished) if finished else None,
-            "degraded_share": sum(r["results"]["degraded_share"] for r in finished) / len(finished) if finished else None,
-        },
-    }
-
-
-# ---------------------------------------------------------------- generic progress files
-
-def progress_dir_status(cfg: dict) -> dict:
-    d = expand(cfg["dir"]) if cfg["dir"].startswith(("~", "/")) else REPO / cfg["dir"]
-    items = []
-    if d.exists():
-        for f in sorted(d.glob("*.json")):
+    def series(self, pkt: Path):
+        key = str(pkt)
+        with self.lock:
+            st = self.state.setdefault(key, {"offset": 0, "rx": {}, "exp": {}, "rest": b""})
             try:
-                items.append(json.loads(f.read_text()))
-            except (json.JSONDecodeError, OSError):
-                continue
-    now = time.time()
-    for it in items:
-        it["stale"] = it.get("status") == "running" and now - it.get("updated", now) > it.get("stale_after_s", 600)
-    return {"items": sorted(items, key=lambda x: -x.get("updated", 0))}
+                size = pkt.stat().st_size
+            except OSError:
+                return []
+            if size < st["offset"]:                      # file was rewritten (run restarted)
+                st.update(offset=0, rx={}, exp={}, rest=b"")
+            if size > st["offset"]:
+                with open(pkt, "rb") as f:
+                    f.seek(st["offset"])
+                    data = st["rest"] + f.read(size - st["offset"])
+                st["offset"] = size
+                lines = data.split(b"\n")
+                st["rest"] = lines.pop()
+                for ln in lines:
+                    p = ln.split(b",")
+                    if len(p) < 6 or not p[0][:1].isdigit():
+                        continue
+                    sec = int(p[0]) // 1000
+                    st["exp"][sec] = st["exp"].get(sec, 0) + int(float(p[4]))
+                    st["rx"][sec] = st["rx"].get(sec, 0) + int(p[5])
+            secs = sorted(st["exp"])
+            if secs:
+                secs = secs[:-1]                          # newest second is still being scored
+            # sidelink bearers come up at 2 s: earlier seconds are always 0 and say nothing about the channel
+            return [[s, round(st["rx"][s] / st["exp"][s], 4)] for s in secs if s >= 2 and st["exp"][s] > 0]
 
 
-def status(config_path: Path) -> dict:
-    cfg = json.loads(config_path.read_text())
-    out = []
-    for t in cfg["tasks"]:
+PDR = PdrCache()
+
+
+def run_status(run_dir: Path, log: Path, job: dict | None, queue_events: dict, now: float) -> dict:
+    head, tail = read_head(log), read_tail(log)
+    prog = [(float(a), int(b)) for a, b in PROGRESS_RE.findall(tail)]
+    first = PROGRESS_RE.search(head)
+    meta = {}
+    mpath = run_dir / "meta.csv"
+    if mpath.exists():
         try:
-            body = sim_queue_status(t) if t["kind"] == "sim_queue" else progress_dir_status(t)
-        except Exception as e:  # noqa: BLE001 - show the error instead of failing the page
-            body = {"error": f"{type(e).__name__}: {e}"}
-        out.append({"id": t["id"], "title": t["title"], "kind": t["kind"],
-                    "description": t.get("description", ""), **body})
-    return {"generated": time.time(), "tasks": out}
+            rows = mpath.read_text().splitlines()
+            import csv
+            meta = next(csv.DictReader(rows))
+        except Exception:
+            meta = {}
+    sim_total = float((job or {}).get("sim_time") or meta.get("sim_time_s") or 0) or None
+    if sim_total is None:
+        m = SIMTIME_RE.search(head)
+        sim_total = float(m.group(1)) if m else None
+    sched_s = (job or {}).get("schedule") or meta.get("schedule")
+    sched = parse_schedule(sched_s)
+    finished = b"CAMS-SENT" in tail or b"Average PRR" in tail
+    rid = (job or {}).get("id") or run_dir.name
+    ev = queue_events.get(rid, {})
+    try:
+        mtime = log.stat().st_mtime
+    except OSError:
+        mtime = None
+
+    st = {
+        "id": rid, "vehicles": (job or {}).get("vehicles") or meta.get("vehicles"),
+        "schedule": sched_s, "sim_total": sim_total, "sim_s": None, "elapsed_s": None,
+        "eta_s": None, "rate": None, "final_pdr": None, "pdr": [], "interval_now": None,
+        "started": ev.get("start"), "ended": ev.get("end"),
+    }
+    m = re.search(rb"Average PRR: ([0-9.]+)", tail)
+    if m:
+        st["final_pdr"] = float(m.group(1))
+    if prog:
+        sim_s, wall = prog[-1]
+        st["sim_s"] = sim_s
+        if first:
+            st["elapsed_s"] = wall - int(first.group(2))
+        st["interval_now"] = interval_at(sched, sim_s)
+        # recent speed: wall seconds per simulated second over the last few progress lines
+        if len(prog) >= 2:
+            a = prog[max(0, len(prog) - 6)]
+            st["rate"] = (prog[-1][1] - a[1]) / max(prog[-1][0] - a[0], 1e-9)
+        if sim_total and st["elapsed_s"]:
+            done_u = work_units(sched, 0, sim_s)
+            left_u = work_units(sched, sim_s, sim_total)
+            if done_u > 0:
+                st["eta_s"] = left_u * st["elapsed_s"] / done_u
+                st["sec_per_unit"] = st["elapsed_s"] / done_u
+    if (run_dir / "pkt.csv").exists():
+        st["pdr"] = PDR.series(run_dir / "pkt.csv")
+
+    if finished:
+        st["state"] = "done"
+        st["eta_s"] = 0
+    elif ev.get("failed"):
+        st["state"] = "failed"
+    elif prog and mtime and now - mtime < max(STALL_MIN_S, 4 * (st["rate"] or 0)):
+        st["state"] = "running"
+    elif prog:
+        st["state"] = "stalled"
+    else:
+        st["state"] = "queued" if job else "unknown"
+    return st
 
 
-def make_handler(config_path: Path):
+def parse_queue_log(path: Path) -> tuple[dict, list[str], bool]:
+    events: dict[str, dict] = {}
+    lines = []
+    finished = False
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return events, lines, finished
+    for ln in text.splitlines():
+        lines.append(ln)
+        p = ln.split()
+        if len(p) >= 3 and p[1] in ("start", "done", "FAILED", "skip"):
+            e = events.setdefault(p[2], {})
+            if p[1] == "start":
+                e.update(start=p[0], failed=False)
+            elif p[1] == "done":
+                e["end"] = p[0]
+            elif p[1] == "FAILED":
+                e.update(end=p[0], failed=True)
+        if "queue finished" in ln:
+            finished = True
+    return events, lines[-12:], finished
+
+
+def machine_stats(machine: str) -> dict:
+    try:
+        out = subprocess.run(["orb", "-m", machine, "cat", "/proc/meminfo", "/proc/loadavg"],
+                             capture_output=True, text=True, timeout=8).stdout
+    except Exception as e:  # noqa: BLE001
+        return {"error": str(e)}
+    mem = {}
+    for ln in out.splitlines():
+        m = re.match(r"(\w+):\s+(\d+) kB", ln)
+        if m:
+            mem[m.group(1)] = int(m.group(2)) // 1024
+    load = None
+    for ln in out.splitlines():
+        if re.match(r"^\d+\.\d+ \d+\.\d+ \d+\.\d+ ", ln):
+            load = [float(x) for x in ln.split()[:3]]
+    try:
+        ncpu = int(subprocess.run(["orb", "-m", machine, "nproc"], capture_output=True, text=True,
+                                  timeout=8).stdout.strip())
+    except Exception:  # noqa: BLE001
+        ncpu = None
+    return {"mem_total_mb": mem.get("MemTotal"), "mem_available_mb": mem.get("MemAvailable"),
+            "load": load, "ncpu": ncpu}
+
+
+class Collector:
+    def __init__(self, runs: Path, machine: str):
+        self.runs, self.machine_name = runs, machine
+        self._machine_cache = (0.0, {})
+
+    def machine(self):
+        t, v = self._machine_cache
+        if time.time() - t > 5:
+            v = machine_stats(self.machine_name)
+            self._machine_cache = (time.time(), v)
+        return v
+
+    def batches(self, now):
+        out = []
+        for jobs_file in sorted(self.runs.glob("*_jobs.txt")):
+            name = jobs_file.name[: -len("_jobs.txt")]
+            qlog = self.runs / f"{name}_queue.log"
+            events, recent, qfinished = parse_queue_log(qlog)
+            jobs = []
+            for ln in jobs_file.read_text().splitlines():
+                p = ln.split()
+                if len(p) >= 5:
+                    jobs.append({"id": p[0], "vehicles": int(p[1]), "schedule": p[2], "sim_time": float(p[4])})
+            runs = [run_status(self.runs / name / j["id"], self.runs / name / j["id"] / "log.txt", j, events, now)
+                    for j in jobs]
+            for r in runs:   # not started by this queue yet: ignore leftovers from an earlier, interrupted attempt
+                if r["id"] not in events and r["state"] != "done":
+                    r.update(state="queued", sim_s=None, elapsed_s=None, eta_s=None, rate=None, pdr=[],
+                             interval_now=None, final_pdr=None)
+                    r.pop("sec_per_unit", None)
+            out.append(self.summarise(name, runs, recent, qfinished, qlog))
+        return out
+
+    def summarise(self, name, runs, recent, qfinished, qlog):
+        counts = {s: sum(r["state"] == s for r in runs) for s in ("done", "running", "queued", "stalled", "failed")}
+        # estimate unfinished work in wall-seconds, using observed seconds-per-work-unit by vehicle count
+        per_n: dict[int, list[float]] = {}
+        for r in runs:
+            if r.get("sec_per_unit") and r["vehicles"]:
+                per_n.setdefault(int(r["vehicles"]), []).append(r["sec_per_unit"])
+        def spu(n):
+            if n in per_n:
+                return sum(per_n[n]) / len(per_n[n])
+            known = [(k, sum(v) / len(v)) for k, v in per_n.items()]
+            if not known:
+                return None
+            k, v = min(known, key=lambda kv: abs(kv[0] - n))
+            return v * (n / k) ** 1.7          # cost grows ~ n^1.7 (measured on the stress grid)
+        remaining = 0.0
+        unknown = False
+        for r in runs:
+            if r["state"] == "running" and r["eta_s"] is not None:
+                remaining += r["eta_s"]
+            elif r["state"] in ("queued", "stalled"):
+                s = spu(int(r["vehicles"] or 0))
+                if s is None:
+                    unknown = True
+                    continue
+                sched = parse_schedule(r["schedule"])
+                remaining += s * work_units(sched, 0, r["sim_total"] or 60)
+        parallel = max(counts["running"], 1)
+        eta = None if unknown or (counts["running"] == 0 and counts["queued"] == 0) else remaining / parallel
+        if counts["running"] == 0 and counts["queued"] + counts["stalled"] == 0:
+            eta = 0
+        try:
+            qmtime = qlog.stat().st_mtime
+        except OSError:
+            qmtime = None
+        return {"name": name, "runs": runs, "counts": counts, "total": len(runs), "eta_s": eta,
+                "queue_finished": qfinished, "recent": recent, "queue_log_mtime": qmtime}
+
+    def others(self, now, batch_dirs):
+        out = []
+        for log in glob.glob(str(self.runs / "*" / "*.log")) + glob.glob(str(self.runs / "*" / "*" / "log.txt")) \
+                + glob.glob(str(self.runs / "*" / "log.txt")):
+            lp = Path(log)
+            if any(str(lp).startswith(str(self.runs / b) + "/") for b in batch_dirs):
+                continue
+            try:
+                if now - lp.stat().st_mtime > OTHER_RECENT_S:
+                    continue
+            except OSError:
+                continue
+            if not PROGRESS_RE.search(read_tail(lp, 4096)):
+                continue
+            run_dir = lp.parent
+            st = run_status(run_dir, lp, None, {}, now)
+            st["id"] = str(lp.relative_to(self.runs))
+            out.append(st)
+        return sorted(out, key=lambda r: r["id"])
+
+    def tasks(self, now):
+        """Tasks reported through tools/progress.py (~/.cv2x-progress/*.json)."""
+        out = []
+        pdir = Path(os.environ.get("CV2X_PROGRESS_DIR", Path.home() / ".cv2x-progress"))
+        for f in sorted(pdir.glob("*.json")):
+            try:
+                t = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            el = max(t.get("updated", now) - t.get("started", now), 0)
+            t["elapsed_s"] = el
+            t["eta_s"] = None
+            if t.get("total") and t.get("done") and t["state"] == "running":
+                t["eta_s"] = el * (t["total"] - t["done"]) / t["done"]
+            if t["state"] == "running" and now - t.get("updated", now) > STALL_MIN_S:
+                t["state"] = "stalled"
+            out.append(t)
+        return out
+
+    def status(self):
+        now = time.time()
+        batches = self.batches(now)
+        reserved = 0
+        for f in glob.glob(str(self.runs / ".queue" / "*.mem")):
+            try:
+                reserved += int(Path(f).read_text().strip() or 0)
+            except (OSError, ValueError):
+                pass
+        return {"now": now, "machine": {**self.machine(), "reserved_mb": reserved},
+                "batches": batches, "others": self.others(now, [b["name"] for b in batches]),
+                "tasks": self.tasks(now)}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--machine", default="cv2x")
+    ap.add_argument("--user", default=os.environ.get("USER"))
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--runs", help="runs folder (default: ~/OrbStack/<machine>/home/<user>/runs)")
+    a = ap.parse_args()
+    runs = Path(a.runs or Path.home() / "OrbStack" / a.machine / "home" / a.user / "runs")
+    col = Collector(runs, a.machine)
+    page = (HERE / "index.html").read_bytes
+
     class H(BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             if self.path.startswith("/api/status"):
-                body = json.dumps(status(config_path)).encode()
+                body = json.dumps(col.status()).encode()
                 ctype = "application/json"
             elif self.path in ("/", "/index.html"):
-                body = (HERE / "index.html").read_bytes()
-                ctype = "text/html; charset=utf-8"
+                body, ctype = page(), "text/html; charset=utf-8"
             else:
                 self.send_error(404)
                 return
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
         def log_message(self, *args):
             pass
-    return H
 
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--config", default=str(HERE / "tasks.json"))
-    a = ap.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(Path(a.config)))
-    print(f"dashboard on http://localhost:{a.port}", flush=True)
-    srv.serve_forever()
+    print(f"dashboard: http://127.0.0.1:{a.port}  (runs: {runs})", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
 
 
 if __name__ == "__main__":

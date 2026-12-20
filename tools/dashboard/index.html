@@ -3,122 +3,89 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>C-V2X project · progress</title>
+<title>Simulation runs</title>
 <style>
 .viz-root {
   color-scheme: light;
-  --bg: #f6f6f4;
-  --surface-1: #ffffff;
-  --border: #e4e4e0;
-  --text-primary: #191919;
-  --text-secondary: #666666;
-  --track: #ececea;
-  --accent: #257de0;
-  --load-100: #84b9f3;
-  --load-50: #257de0;
-  --load-20: #0f4a96;
-  --good: #0aac23;
-  --warning: #fbb315;
-  --serious: #f18a59;
-  --critical: #dc3c3d;
-  --good-text: #006c10;
-  --critical-text: #b42324;
-  --grid: #e8e8e4;
+  --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e4e4e0;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+  --series-1: #257de0;
+  --band-50: rgba(0,0,0,0.05); --band-20: rgba(0,0,0,0.11);
+  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --neutral: #9a9a9a;
+  --track: #ececec;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .viz-root {
     color-scheme: dark;
-    --bg: #111111;
-    --surface-1: #191919;
-    --border: #2c2c2c;
-    --text-primary: #efefef;
-    --text-secondary: #9c9c9c;
-    --track: #2a2a2a;
-    --accent: #338ced;
-    --load-100: #1757ac;
-    --load-50: #338ced;
-    --load-20: #9dc8f7;
-    --good-text: #0aac23;
-    --critical-text: #eb6263;
-    --grid: #2c2c2c;
+    --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2a2a2a;
+    --series-1: #338ced;
+    --band-50: rgba(255,255,255,0.05); --band-20: rgba(255,255,255,0.11);
+    --track: #2c2c2c;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
-.viz-root {
-  background: var(--bg); color: var(--text-primary); min-height: 100vh;
-  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
-  padding: 28px clamp(16px, 4vw, 48px) 48px;
-}
-header.page { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-header.page h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+.viz-root { font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--surface-0);
+  color: var(--text-primary); min-height: 100vh; padding: 20px 24px 40px; }
+h1 { font-size: 20px; margin: 0; font-weight: 650; }
+h2 { font-size: 16px; margin: 0 0 12px; font-weight: 650; }
+h3 { font-size: 13px; margin: 0; font-weight: 600; }
 .muted { color: var(--text-secondary); }
 .small { font-size: 12px; }
-.banner { display: none; background: var(--surface-1); border: 1px solid var(--critical); color: var(--critical-text);
-  border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
-section.task { background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; padding: 20px 22px; margin-bottom: 20px; }
-section.task h2 { font-size: 16px; margin: 0 0 2px; font-weight: 650; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 18px 0 16px; }
-.tile { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
-.tile .label { font-size: 12px; color: var(--text-secondary); }
-.tile .value { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.tile .sub { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.bar { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; }
-.bar > span { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .6s ease; }
-.bar.big { height: 12px; border-radius: 6px; }
-.meter { margin-top: 6px; }
-.legend { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--text-secondary); margin: 6px 0 10px; }
-.legend i { display: inline-block; width: 18px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
-.legend .ref { width: 18px; height: 0; border-top: 2px dashed var(--critical); border-radius: 0; }
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th { text-align: left; font-size: 12px; font-weight: 550; color: var(--text-secondary); padding: 8px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-td { padding: 7px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
-tr:last-child td { border-bottom: none; }
-td.num, th.num { text-align: right; }
-.status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
-.status .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-.status.running .dot { background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
-.status.done .dot { background: var(--good); }
-.status.failed .dot { background: var(--critical); }
-.status.stalled .dot { background: var(--warning); }
-.status.queued .dot, .status.waiting .dot { background: transparent; border: 1.5px solid var(--text-secondary); }
-@keyframes pulse { 50% { opacity: .35; } }
-.timeline { position: relative; width: 170px; height: 14px; display: flex; gap: 2px; }
-.timeline .seg { height: 100%; border-radius: 3px; cursor: default; }
-.timeline .now { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-primary); border-radius: 1px;
-  box-shadow: 0 0 0 2px var(--surface-1); }
-.timeline .shade { position: absolute; top: 0; bottom: 0; right: 0; background: var(--surface-1); opacity: .55; border-radius: 0 3px 3px 0; pointer-events: none; }
-.prog { display: flex; align-items: center; gap: 8px; }
-.prog .bar { width: 56px; }
-svg.spark { display: block; overflow: visible; }
+header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; }
+.hero { display: flex; gap: 36px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 14px; }
+.hero .num { font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.hero .lbl { font-size: 12px; color: var(--text-secondary); }
+.bar { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; position: relative; }
+.bar > span { display: block; height: 100%; background: var(--series-1); border-radius: 4px; }
+.bar .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-primary); }
+.states { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0 0; font-size: 13px; }
+.st { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.st i { font-style: normal; font-size: 12px; width: 14px; text-align: center; }
+.st.done i { color: var(--good); } .st.running i { color: var(--series-1); } .st.queued i { color: var(--neutral); }
+.st.stalled i { color: var(--warning); } .st.failed i { color: var(--critical); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+.run { border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+.run .top { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.run .facts { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
+.run .facts b { color: var(--text-primary); font-weight: 600; }
+svg text { fill: var(--text-secondary); font-size: 10px; }
 .tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
-  border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); display: none; z-index: 10; white-space: nowrap; }
-.items { display: grid; gap: 10px; margin-top: 14px; }
-.item { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
-.item .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 8px; }
-.empty { border: 1px dashed var(--border); border-radius: 10px; padding: 14px; margin-top: 14px; }
-code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--track); padding: 1px 5px; border-radius: 4px; }
-.tablewrap { overflow-x: auto; }
+  border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; z-index: 10; white-space: nowrap; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+th { text-align: left; font-weight: 600; color: var(--text-secondary); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+td.r, th.r { text-align: right; }
+td .bar { width: 110px; display: inline-block; vertical-align: middle; }
+details summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; margin-top: 4px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin: 2px 0 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.sw { width: 14px; height: 10px; display: inline-block; border-radius: 2px; }
+.machine { display: flex; gap: 32px; flex-wrap: wrap; }
+.machine > div { min-width: 260px; flex: 1; }
+pre { margin: 0; font-size: 12px; color: var(--text-secondary); white-space: pre-wrap; }
+.err { color: var(--critical); }
 </style>
 </head>
 <body>
 <div class="viz-root">
-  <header class="page">
-    <h1>C-V2X signaling collapse · progress</h1>
-    <span class="muted small" id="updated">loading…</span>
+  <header>
+    <h1>Simulation runs</h1>
+    <span class="muted small" id="updated">connecting…</span>
   </header>
-  <div class="banner" id="banner"></div>
-  <main id="tasks"></main>
+  <div class="card" id="machine"></div>
+  <div id="batches"></div>
+  <div id="others"></div>
+  <div id="tasks"></div>
   <div class="tip" id="tip"></div>
 </div>
 <script>
 const $ = (s, el = document) => el.querySelector(s);
-const tip = $("#tip");
-const LOAD = { 100: { v: "var(--load-100)", name: "light · CAM every 100 ms" },
-               50: { v: "var(--load-50)", name: "medium · 50 ms" },
-               20: { v: "var(--load-20)", name: "heavy · 20 ms" } };
-const STATUS = { running: ["Running", "●"], done: ["Done", "✓"], failed: ["Failed", "✕"], stalled: ["Stalled", "⚠"],
-                 queued: ["Queued", "○"], waiting: ["Waiting for memory", "○"] };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+const STATES = { done: ["✓", "Done"], running: ["●", "Running"], queued: ["○", "Queued"], stalled: ["⚠", "Stalled"], failed: ["✕", "Failed"], unknown: ["?", "Unknown"] };
+const TH_OK = 0.85, TH_BAD = 0.75;   // configs/labels.yaml
 
 function dur(s) {
   if (s == null || !isFinite(s)) return "–";
@@ -126,143 +93,173 @@ function dur(s) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return h ? `${h} h ${String(m).padStart(2, "0")} min` : m ? `${m} min` : `${s} s`;
 }
-const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const pct = (x, d = 0) => x == null ? "–" : (100 * x).toFixed(d) + "%";
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const stateTag = s => { const [i, l] = STATES[s] || STATES.unknown; return `<span class="st ${s}"><i>${i}</i>${l}</span>`; };
+const pct = (a, b) => b ? Math.min(100, 100 * a / b) : 0;
 
-function showTip(e, html) { tip.innerHTML = html; tip.style.display = "block";
-  const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px"; }
-function hideTip() { tip.style.display = "none"; }
-
-function timeline(r) {
-  const T = r.sim_time, pts = [...r.schedule, [T, 0]];
-  let segs = "";
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [a, iv] = pts[i], b = Math.min(pts[i + 1][0], T);
-    if (b <= a) continue;
-    const L = LOAD[iv] || LOAD[100];
-    segs += `<div class="seg" style="flex:${b - a};background:${L.v}" data-tip="${a}–${b} s: ${esc(L.name)}"></div>`;
-  }
-  const f = Math.min(1, r.sim_s / T);
-  const live = r.status === "running" || r.status === "stalled";
-  return `<div class="timeline">${segs}${live ? `<div class="shade" style="width:${(1 - f) * 100}%"></div><div class="now" style="left:calc(${f * 100}% - 1px)"></div>` : ""}</div>`;
+function schedBands(sched, total) {
+  const pts = (sched || "").split(",").map(p => p.split(":").map(Number)).filter(p => p.length === 2 && !isNaN(p[0]));
+  const out = [];
+  pts.forEach((p, i) => { const end = i + 1 < pts.length ? pts[i + 1][0] : total; if (p[1] < 100) out.push({ a: p[0], b: end, iv: p[1] }); });
+  return out;
+}
+function intervalAt(sched, t) {
+  let v = null;
+  (sched || "").split(",").forEach(p => { const [a, b] = p.split(":").map(Number); if (t >= a) v = b; });
+  return v;
 }
 
-function spark(series, id) {
-  if (!series || !series.length) return "";
-  const W = 150, H = 30, n = series.length, y = (v) => H - 2 - v * (H - 4), x = (i) => (n === 1 ? 0 : (i / (n - 1)) * W);
-  const d = series.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
-  return `<svg class="spark" width="${W}" height="${H}" data-series='${JSON.stringify(series)}' data-id="${id}">
-    <line x1="0" x2="${W}" y1="${y(0.75)}" y2="${y(0.75)}" stroke="var(--critical)" stroke-width="1" stroke-dasharray="3 3"/>
-    <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle r="4" fill="var(--accent)" stroke="var(--surface-1)" stroke-width="2" style="display:none"/>
-    <rect width="${W}" height="${H}" fill="transparent"/></svg>`;
+// per-second PDR line for one run: heavy-load phases shaded, label thresholds dashed
+function pdrChart(r) {
+  const W = 320, H = 120, L = 30, R = 8, T = 8, B = 20;
+  const total = r.sim_total || 60;
+  const x = s => L + (W - L - R) * s / total, y = v => T + (H - T - B) * (1 - v);
+  let g = "";
+  for (const b of schedBands(r.schedule, total))
+    g += `<rect x="${x(b.a)}" y="${T}" width="${Math.max(0, x(b.b) - x(b.a))}" height="${H - T - B}" fill="var(--band-${b.iv <= 20 ? 20 : 50})"/>`;
+  for (const v of [0, 0.5, 1]) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${v}</text>`;
+  for (const [v, lab] of [[TH_OK, "Normal ≥0.85"], [TH_BAD, "Degraded <0.75"]])
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--text-secondary)" stroke-dasharray="3 3" stroke-width="1" opacity=".6"/>`;
+  for (let s = 0; s <= total; s += 10) g += `<text x="${x(s)}" y="${H - 6}" text-anchor="middle">${s}s</text>`;
+  const pts = r.pdr || [];
+  if (pts.length) {
+    const d = pts.map((p, i) => `${i ? "L" : "M"}${x(p[0] + 0.5).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+    g += `<path d="${d}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const last = pts[pts.length - 1];
+    g += `<circle cx="${x(last[0] + 0.5)}" cy="${y(last[1])}" r="4" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2"/>`;
+  } else g += `<text x="${(L + W - R) / 2}" y="${H / 2}" text-anchor="middle">waiting for first scored packets…</text>`;
+  g += `<line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--text-secondary)" opacity="0" />`;
+  g += `<rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" data-run="${esc(r.id)}" role="img" aria-label="Delivery ratio per second for ${esc(r.id)}">${g}</svg>`;
 }
 
-function simQueue(t) {
-  if (t.error) return `<p class="muted">${esc(t.error)}</p>`;
-  const c = t.counts || {}, vm = t.vm || {};
-  const eta = t.eta_s > 0 ? `${clock(Date.now() / 1000 + t.eta_s)}` : (t.queue_finished ? "finished" : "–");
-  const memF = vm.ok ? vm.mem_used_mb / vm.mem_total_mb : null;
-  const s = t.summary || {};
-  const rows = t.runs.map((r) => {
-    const [label, icon] = STATUS[r.status] || [r.status, "?"];
-    const res = r.results;
-    return `<tr>
-      <td>${esc(r.id)}</td>
-      <td class="num">${r.vehicles}</td>
-      <td>${timeline(r)}</td>
-      <td><span class="status ${r.status}"><span class="dot"></span>${label}</span></td>
-      <td><div class="prog"><div class="bar"><span style="width:${(100 * r.sim_s / r.sim_time).toFixed(1)}%"></span></div>
-          <span class="small muted">${Math.round(r.sim_s)}/${r.sim_time} s</span></div></td>
-      <td class="num">${dur(r.elapsed_s)}</td>
-      <td class="num">${r.status === "running" ? dur(r.eta_s) : r.status === "done" ? "–" : r.status === "queued" || r.status === "waiting" ? `<span class="muted">~${dur(r.remaining_s)}</span>` : "–"}</td>
-      <td class="num">${res && res.pdr_mean != null ? res.pdr_mean.toFixed(3) : "–"}</td>
-      <td class="num">${res && res.degraded_share != null ? pct(res.degraded_share) : "–"}</td>
-      <td>${res ? spark(res.pdr_series, r.id) : ""}</td>
-    </tr>`;
-  }).join("");
-  return `
-    <div class="tiles">
-      <div class="tile"><div class="label">Overall progress</div><div class="value">${pct(t.progress)}</div>
-        <div class="bar meter"><span style="width:${100 * t.progress}%"></span></div><div class="sub">simulated seconds done</div></div>
-      <div class="tile"><div class="label">Runs done</div><div class="value">${c.done || 0}<span class="muted" style="font-size:15px"> / ${t.total}</span></div>
-        <div class="sub">${c.running || 0} running · ${(c.queued || 0) + (c.waiting || 0)} queued</div></div>
-      <div class="tile"><div class="label">Estimated finish</div><div class="value">${eta}</div>
-        <div class="sub">${t.eta_s > 0 ? "in " + dur(t.eta_s) : ""} · speed ×${(t.calibration || 1).toFixed(2)} vs model</div></div>
-      <div class="tile"><div class="label">Problems</div><div class="value" style="color:${(c.failed || c.stalled) ? "var(--critical-text)" : "var(--good-text)"}">${(c.failed || 0) + (c.stalled || 0)}</div>
-        <div class="sub">${c.failed || 0} failed · ${c.stalled || 0} stalled</div></div>
-      <div class="tile"><div class="label">VM memory</div><div class="value">${vm.ok ? (vm.mem_used_mb / 1024).toFixed(1) : "–"}<span class="muted" style="font-size:15px"> / ${vm.ok ? (vm.mem_total_mb / 1024).toFixed(0) : "–"} GB</span></div>
-        <div class="bar meter"><span style="width:${memF ? 100 * memF : 0}%;background:${memF > 0.9 ? "var(--critical)" : "var(--accent)"}"></span></div>
-        <div class="sub">${memF > 0.9 ? "⚠ near the limit" : "used"}</div></div>
-      <div class="tile"><div class="label">VM CPU load</div><div class="value">${vm.ok ? vm.load1.toFixed(1) : "–"}<span class="muted" style="font-size:15px"> / ${vm.cpus || "–"}</span></div>
-        <div class="sub">1-min load / cores</div></div>
-      <div class="tile"><div class="label">Finished runs: mean PDR</div><div class="value">${s.pdr_mean != null ? s.pdr_mean.toFixed(3) : "–"}</div>
-        <div class="sub">${s.degraded_share != null ? pct(s.degraded_share) + " of seconds < 0.75" : "no finished runs yet"}</div></div>
-    </div>
-    <div class="legend">
-      <span>Load schedule:</span>
-      <span><i style="background:var(--load-100)"></i>light (100 ms)</span>
-      <span><i style="background:var(--load-50)"></i>medium (50 ms)</span>
-      <span><i style="background:var(--load-20)"></i>heavy (20 ms)</span>
-      <span>· marker = simulated time now</span>
-      <span>· PDR per second: <i class="ref"></i>Degraded threshold 0.75</span>
-    </div>
-    <div class="tablewrap"><table>
-      <thead><tr><th>Run</th><th class="num">Vehicles</th><th>Load schedule (60 s)</th><th>Status</th><th>Progress</th>
-        <th class="num">Elapsed</th><th class="num">Time left</th><th class="num">Mean PDR</th><th class="num">Degraded s</th><th>PDR per second</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>`;
-}
-
-function progressDir(t) {
-  if (t.error) return `<p class="muted">${esc(t.error)}</p>`;
-  if (!t.items.length) return `<div class="empty muted small">Nothing reporting yet. Long-running scripts can report here with
-    <code>from tools.progress import report</code> → <code>report("train-rf", "Train random forest", done=3, total=10, unit="folds")</code>.</div>`;
-  return `<div class="items">${t.items.map((it) => {
-    const f = it.total ? it.done / it.total : null;
-    const st = it.stale ? "stalled" : it.status;
-    const [label] = STATUS[st] || [st];
-    return `<div class="item"><div class="row"><strong>${esc(it.title || it.task)}</strong>
-      <span class="status ${st}"><span class="dot"></span>${esc(label)}</span></div>
-      ${f != null ? `<div class="bar"><span style="width:${100 * f}%"></span></div>` : ""}
-      <div class="small muted" style="margin-top:6px">${it.total ? `${it.done} / ${it.total} ${esc(it.unit || "")}` : ""}
-        ${it.eta_s ? ` · about ${dur(it.eta_s)} left` : ""} · updated ${dur(Date.now() / 1000 - it.updated)} ago
-        ${it.message ? ` · ${esc(it.message)}` : ""}</div></div>`;
-  }).join("")}</div>`;
-}
-
-function wireHover() {
-  document.querySelectorAll(".timeline .seg").forEach((el) => {
-    el.onmousemove = (e) => showTip(e, el.dataset.tip); el.onmouseleave = hideTip; });
-  document.querySelectorAll("svg.spark").forEach((svg) => {
-    const series = JSON.parse(svg.dataset.series), W = 150, H = 30, n = series.length, dot = svg.querySelector("circle");
-    svg.onmousemove = (e) => {
-      const rect = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round(((e.clientX - rect.left) / W) * (n - 1))));
-      const v = series[i]; dot.style.display = "block";
-      dot.setAttribute("cx", n === 1 ? 0 : (i / (n - 1)) * W); dot.setAttribute("cy", H - 2 - v * (H - 4));
-      showTip(e, `${svg.dataset.id} · second ${i + 3}<br><strong>PDR ${v.toFixed(3)}</strong>${v < 0.75 ? " · Degraded" : v < 0.85 ? " · Warning" : ""}`);
-    };
-    svg.onmouseleave = () => { dot.style.display = "none"; hideTip(); };
+const runIndex = new Map();
+function attachHover(root) {
+  const tip = $("#tip");
+  root.querySelectorAll("svg[data-run]").forEach(svg => {
+    const r = runIndex.get(svg.dataset.run); if (!r) return;
+    const hit = $(".hit", svg), cross = $(".cross", svg);
+    const total = r.sim_total || 60, L = 30, W = 320, R = 8;
+    hit.addEventListener("mousemove", ev => {
+      const box = svg.getBoundingClientRect();
+      const vx = (ev.clientX - box.left) * W / box.width;
+      const s = Math.floor((vx - L) / (W - L - R) * total);
+      const p = (r.pdr || []).find(q => q[0] === s);
+      cross.setAttribute("x1", vx); cross.setAttribute("x2", vx); cross.setAttribute("opacity", ".5");
+      const iv = intervalAt(r.schedule, s);
+      const label = p ? (p[1] >= TH_OK ? "Normal" : p[1] < TH_BAD ? "Degraded" : "Warning") : "";
+      tip.innerHTML = `<b>${s}–${s + 1} s</b> · CAM every ${iv ?? "?"} ms<br>` + (p ? `Delivery ${p[1].toFixed(3)} · ${label}` : `not scored yet`);
+      tip.style.display = "block"; tip.style.left = (ev.clientX + 14) + "px"; tip.style.top = (ev.clientY + 14) + "px";
+    });
+    hit.addEventListener("mouseleave", () => { tip.style.display = "none"; cross.setAttribute("opacity", "0"); });
   });
+}
+
+function runCard(r) {
+  const total = r.sim_total || 60;
+  return `<div class="run">
+    <div class="top"><h3>${esc(r.id)}</h3>${stateTag(r.state)}</div>
+    <div class="bar"><span style="width:${pct(r.sim_s || 0, total)}%"></span></div>
+    <div class="facts">
+      <span><b>${r.sim_s ?? 0}</b> / ${total} s simulated</span>
+      <span>${r.vehicles ?? "?"} vehicles</span>
+      <span>CAM every <b>${r.interval_now ?? "?"} ms</b> now</span>
+      <span>elapsed <b>${dur(r.elapsed_s)}</b></span>
+      <span>left <b>${r.state === "running" ? "~" + dur(r.eta_s) : "–"}</b></span>
+    </div>
+    ${pdrChart(r)}
+  </div>`;
+}
+
+function renderBatch(b, now) {
+  const c = b.counts;
+  const simDone = b.runs.reduce((a, r) => a + (r.state === "done" ? (r.sim_total || 0) : (r.sim_s || 0)), 0);
+  const simAll = b.runs.reduce((a, r) => a + (r.sim_total || 0), 0);
+  const running = b.runs.filter(r => r.state === "running" || r.state === "stalled");
+  const finishAt = b.eta_s ? clock(now + b.eta_s) : null;
+  let etaTxt = b.queue_finished ? "finished" : b.eta_s == null ? "estimating…" : "~" + dur(b.eta_s);
+  const rows = b.runs.map(r => `<tr>
+      <td>${esc(r.id)}</td><td class="r">${r.vehicles ?? ""}</td><td>${stateTag(r.state)}</td>
+      <td><span class="bar"><span style="width:${r.state === "done" ? 100 : pct(r.sim_s || 0, r.sim_total)}%"></span></span>
+          <span class="muted small"> ${r.state === "done" ? r.sim_total : (r.sim_s ?? 0)}/${r.sim_total ?? "?"} s</span></td>
+      <td class="r">${r.state === "running" ? "~" + dur(r.eta_s) : "–"}</td>
+      <td class="r">${r.final_pdr != null ? r.final_pdr.toFixed(2) : "–"}</td>
+      <td class="muted small">${esc(r.schedule || "")}</td>
+      <td class="muted small">${esc(r.started || "")}${r.ended ? " → " + esc(r.ended) : ""}</td></tr>`).join("");
+  return `<div class="card">
+    <h2>Batch: ${esc(b.name)}</h2>
+    <div class="hero">
+      <div><div class="num">${c.done} / ${b.total}</div><div class="lbl">runs done</div></div>
+      <div><div class="num">${etaTxt}</div><div class="lbl">${finishAt && !b.queue_finished ? "estimated finish ≈ " + finishAt + " (rough)" : "time left"}</div></div>
+      <div><div class="num">${Math.round(pct(simDone, simAll))}%</div><div class="lbl">of simulated seconds done</div></div>
+    </div>
+    <div class="bar"><span style="width:${pct(simDone, simAll)}%"></span></div>
+    <div class="states">${["done", "running", "queued", "stalled", "failed"].filter(s => c[s] || s === "done" || s === "running" || s === "queued").map(s => stateTag(s).replace("</span>", ` <b>${c[s]}</b></span>`)).join("")}</div>
+  </div>
+  ${running.length ? `<div class="card"><h2>Running now</h2>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--series-1);height:3px"></span>delivery ratio per second (PDR @150 m)</span>
+      <span><span class="sw" style="background:var(--band-50)"></span>CAM every 50 ms</span>
+      <span><span class="sw" style="background:var(--band-20)"></span>CAM every 20 ms</span>
+      <span>dashed: label thresholds 0.85 / 0.75</span>
+    </div>
+    <div class="grid">${running.map(runCard).join("")}</div></div>` : ""}
+  <div class="card"><h2>All runs</h2>
+    <table><thead><tr><th>Run</th><th class="r">Vehicles</th><th>State</th><th>Progress</th><th class="r">Left</th><th class="r">Final PDR</th><th>CAM schedule (s:ms)</th><th>Started → ended</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <details><summary>Recent queue events</summary><pre>${esc(b.recent.join("\n"))}</pre></details>
+  </div>`;
+}
+
+function renderMachine(m) {
+  if (m.error || !m.mem_total_mb) return `<h2>Ubuntu machine</h2><div class="err">Can't reach the machine: ${esc(m.error || "no data")}</div>`;
+  const used = m.mem_total_mb - m.mem_available_mb;
+  const load = m.load ? m.load[0] : null;
+  return `<h2>Ubuntu machine</h2><div class="machine">
+    <div><div class="muted small">Memory in use</div>
+      <div class="hero" style="margin:2px 0 6px"><div><div class="num">${(used / 1024).toFixed(1)} / ${(m.mem_total_mb / 1024).toFixed(1)} GB</div>
+      <div class="lbl">${(m.mem_available_mb / 1024).toFixed(1)} GB free · queue has reserved ${(m.reserved_mb / 1024).toFixed(1)} GB (marker)</div></div></div>
+      <div class="bar"><span style="width:${pct(used, m.mem_total_mb)}%"></span><span class="mark" style="left:${pct(m.reserved_mb, m.mem_total_mb)}%"></span></div></div>
+    <div><div class="muted small">CPU</div>
+      <div class="hero" style="margin:2px 0 6px"><div><div class="num">${load != null ? load.toFixed(1) : "–"} / ${m.ncpu ?? "?"}</div>
+      <div class="lbl">busy cores (1-minute load average)</div></div></div>
+      <div class="bar"><span style="width:${pct(load || 0, m.ncpu || 1)}%"></span></div></div>
+  </div>`;
+}
+
+function renderTasks(ts, now) {
+  if (!ts.length) return "";
+  const rows = ts.map(t => `<tr><td>${esc(t.title || t.id)}</td><td>${stateTag(t.state)}</td>
+    <td><span class="bar"><span style="width:${t.total ? pct(t.done, t.total) : 0}%"></span></span>
+      <span class="muted small"> ${t.done ?? 0}${t.total ? " / " + t.total : ""} ${esc(t.unit || "")}</span></td>
+    <td class="r">${dur(t.elapsed_s)}</td><td class="r">${t.eta_s != null ? "~" + dur(t.eta_s) : "–"}</td>
+    <td class="muted small">${esc(t.message || "")}</td><td class="muted small">${clock(t.updated)}</td></tr>`).join("");
+  return `<div class="card"><h2>Other tasks</h2><table><thead><tr><th>Task</th><th>State</th><th>Progress</th>
+    <th class="r">Elapsed</th><th class="r">Left</th><th>Latest</th><th>Updated</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 async function refresh() {
   try {
     const res = await fetch("/api/status", { cache: "no-store" });
-    const data = await res.json();
-    $("#banner").style.display = "none";
-    $("#tasks").innerHTML = data.tasks.map((t) => `
-      <section class="task"><h2>${esc(t.title)}</h2><div class="muted small">${esc(t.description || "")}</div>
-      ${t.kind === "sim_queue" ? simQueue(t) : progressDir(t)}</section>`).join("");
-    wireHover();
-    $("#updated").textContent = "updated " + new Date().toLocaleTimeString() + " · refreshes every 10 s";
+    const s = await res.json();
+    runIndex.clear();
+    s.batches.forEach(b => b.runs.forEach(r => runIndex.set(r.id, r)));
+    s.others.forEach(r => runIndex.set(r.id, r));
+    $("#machine").innerHTML = renderMachine(s.machine);
+    $("#batches").innerHTML = s.batches.length ? s.batches.map(b => renderBatch(b, s.now)).join("") :
+      `<div class="card muted">No batches found (expects runs/&lt;name&gt;_jobs.txt and &lt;name&gt;_queue.log).</div>`;
+    $("#others").innerHTML = s.others.length ? `<div class="card"><h2>Other active runs</h2><div class="grid">${s.others.map(runCard).join("")}</div></div>` : "";
+    $("#tasks").innerHTML = renderTasks(s.tasks || [], s.now);
+    attachHover(document);
+    $("#updated").textContent = "updated " + new Date().toLocaleTimeString() + " · refreshes every 5 s";
+    $("#updated").classList.remove("err");
   } catch (e) {
-    const b = $("#banner"); b.style.display = "block";
-    b.textContent = "Can't reach the dashboard server. Is tools/dashboard/server.py still running? (" + e.message + ")";
+    $("#updated").textContent = "can't reach the dashboard server — is it still running?";
+    $("#updated").classList.add("err");
   }
 }
 refresh();
-setInterval(refresh, 10000);
+setInterval(refresh, 5000);
 </script>
 </body>
 </html>

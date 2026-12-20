@@ -2,7 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "dashboard",
+      "name": "cv2x-dashboard",
       "runtimeExecutable": "python3",
       "runtimeArgs": ["tools/dashboard/server.py", "--port", "8765"],
       "port": 8765

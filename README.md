@@ -98,16 +98,16 @@ Network simulator: ms-van3t recommended (D-001), runs in an Ubuntu VM/container 
 ## Progress dashboard
 
 ```bash
-python3 tools/dashboard/server.py          # then open http://localhost:8765
+python3 tools/dashboard/server.py          # then open http://127.0.0.1:8765 (refreshes every 5 s)
 ```
 
-Shows long-running work live (refreshes every 10 s):
-- **Simulation queues** (`kind: sim_queue` in `tools/dashboard/tasks.json`): per-run status, load schedule with the
-  current simulated time, elapsed and remaining time, overall ETA (calibrated against runs in progress), VM memory/CPU,
-  and quick results for finished runs (mean PDR, share of degraded seconds, PDR per second).
-- **Any other task** that reports through `tools/progress.py`:
+Shows long-running work live, discovered automatically:
+- **Simulation batches**: every `runs/<name>_jobs.txt` + `runs/<name>_queue.log` in the Ubuntu machine (the layout of
+  `simulation/network/msvan3t/dataset_queue.sh`): per-run state, progress, delivery ratio per second against the load
+  schedule and label thresholds, time left, overall ETA, and the machine's memory (with the queue's reservations) and CPU.
+- **Other simulation runs** that print `PROGRESS` lines under `runs/`.
+- **Any other task** (dataset building, model training, ...) that reports through `tools/progress.py`:
   ```python
   from tools.progress import report
-  report("train-xgb", "Train XGBoost", done=epoch, total=50, unit="rounds", message=f"val F1 {f1:.3f}")
+  report("train-mlp", "Train MLP (FedAvg)", done=round_no, total=50, unit="rounds", message=f"val F1 {f1:.3f}")
   ```
-To track a new simulation batch, add an entry to `tools/dashboard/tasks.json`.
