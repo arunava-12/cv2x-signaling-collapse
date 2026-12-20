@@ -188,3 +188,41 @@ Dataset instrumentation added for B (patches in `simulation/network/msvan3t/patc
 - vehicle → node → IMSI map, so SPS reselection events can be assigned to regions;
 - `--prr-timeout 0.5`: packets are scored 0.5 s after sending instead of 3 s (later receptions are far beyond the
   100 ms budget anyway), so only the last 0.5 s of a run is lost.
+
+### Pilot dataset runs: degradation persists after overload (2026-12-20)
+
+60 s runs on the ring, 10 MHz, RRI 20 ms, CAM schedule 100 → 50 → 20 → 50 → 100 → 20 ms
+(`0:100,12:50,22:20,32:50,42:100,50:20`). Mean PDR@150 m per phase:
+
+| Phase | 100 veh | 100 veh, keep = 0 | 200 veh |
+|---|---|---|---|
+| 1 · 100 ms | 0.895 | 0.900 | 0.736 |
+| 2 · 50 ms | 0.761 | 0.796 | 0.599 |
+| 3 · 20 ms | 0.592 | 0.615 | 0.280 |
+| 4 · 50 ms | 0.702 | 0.723 | 0.363 |
+| 5 · **back to 100 ms** | **0.663** | **0.702** | **0.322** |
+
+Controls (100 vehicles):
+- constant 100 ms for 60 s: PDR 0.88–0.93 throughout → no drift over time;
+- `slProbResourceKeep = 0` (5× more reselections): recovery barely better → not caused by keeping resources;
+- `SkipIdleResourceSelection` off vs on, schedule 100 → 20 → 100 ms: post-overload PDR 0.717 vs 0.718 → **not caused
+  by our patch**; it is upstream ms-van3t / 5G-LENA behaviour;
+- losses are partial (each packet reaches ~66 % of neighbours instead of ~90 %; almost no packet is lost to all
+  receivers) → receiver-side collisions, not a transmit backlog;
+- vehicle density and speed constant (SUMO) → not mobility.
+
+**Interpretation.** After an overload, the network stays degraded at a load it handled before — a self-sustaining
+degradation (hysteresis). Sensing reports a *quieter* channel than at baseline (occupancy 0.29–0.40 vs 0.54) while
+collisions are higher, i.e. the implicit SCI-based coordination no longer reflects real usage. Mechanism not yet
+identified. Leading hypothesis: with the 20 ms reservation period and CAMs every 100 ms a vehicle transmits (and
+announces) on only ~1 in 5 of its reserved occasions, so grants chosen during the overload overlap in ways the
+sparse SCIs do not reveal. To test: (1) longer recovery phase — does it ever recover? (2) RRI matched to the CAM
+interval, changed at run time.
+
+**Consequences:**
+- This is the strongest "collapse" evidence so far and fits Option B's definition directly (a transition into
+  Degraded that outlasts its cause). Candidate mitigation (D-004): when risk is predicted, force fresh selection /
+  adapt the reservation period to the message interval.
+- Dataset design: start every run with a long light-load phase, vary vehicle counts mainly in 50–150 (at 200 vehicles
+  even light load is Degraded under the calibrated thresholds: 209 of 224 pilot windows Degraded, 0 Normal), and use
+  randomised schedules so onsets occur at different times.
