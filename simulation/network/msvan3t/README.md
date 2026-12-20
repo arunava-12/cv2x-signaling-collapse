@@ -92,4 +92,7 @@ python3 make_dataset_jobs.py --out dataset_jobs.txt        # 30 randomised runs 
 nohup ./dataset_queue.sh ~/runs/dataset_jobs.txt 5 > ~/runs/dataset_queue.log 2>&1 &   # inside Ubuntu, 5 at a time
 ```
 Each run gets its own seed (SUMO `--sumo-seed` and ns-3 `RngRun`), recorded in `meta.csv`. The queue skips finished
-runs, so it can simply be restarted after an interruption. Keep the Mac awake: a sleeping Mac stalls the VM.
+runs, so it can simply be restarted after an interruption. It also reserves an estimated peak memory per run
+(500 MB + 12 MB per vehicle) and keeps the total under `MEM_CAP_MB` (11000): OrbStack is set to 12 GB
+(`orb config set memory_mib 12288`); at the default 8 GB, five 150-vehicle runs ran out of memory.
+Keep the Mac awake: a sleeping Mac stalls the VM.
