@@ -1,0 +1,23 @@
+{
+  "tasks": [
+    {
+      "id": "dataset-v1",
+      "title": "Dataset generation v1",
+      "description": "30 ring runs (50–150 vehicles), 60 s each, randomised CAM schedules, NR Mode 2 at 10 MHz",
+      "kind": "sim_queue",
+      "machine": "cv2x",
+      "jobs": "~/OrbStack/cv2x/home/{user}/runs/dataset_jobs.txt",
+      "queue_log": "~/OrbStack/cv2x/home/{user}/runs/dataset_queue.log",
+      "runs_dir": "~/OrbStack/cv2x/home/{user}/runs/dataset",
+      "parallel": 5,
+      "mem_cap_mb": 11000
+    },
+    {
+      "id": "other-tasks",
+      "title": "Other tasks",
+      "description": "Anything that reports through tools/progress.py (training, federated rounds, evaluations)",
+      "kind": "progress_dir",
+      "dir": "results/progress"
+    }
+  ]
+}

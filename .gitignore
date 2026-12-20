@@ -12,3 +12,4 @@ results/metrics/*.csv
 simulation/network/build/
 simulation/scenarios/highway/
 docs/literature/papers/
+results/progress/

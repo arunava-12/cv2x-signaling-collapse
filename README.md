@@ -94,3 +94,20 @@ Network simulator: ms-van3t recommended (D-001), runs in an Ubuntu VM/container 
 - Never fabricate a metric the simulator does not produce (RRC, CQI, etc.). If it isn't measured, it isn't a feature.
 - Label thresholds are fixed in `docs/research-spec.md` **before** model training.
 - Prediction inputs use only data available at prediction time; train/test split by scenario/seed, never by random rows.
+
+## Progress dashboard
+
+```bash
+python3 tools/dashboard/server.py          # then open http://localhost:8765
+```
+
+Shows long-running work live (refreshes every 10 s):
+- **Simulation queues** (`kind: sim_queue` in `tools/dashboard/tasks.json`): per-run status, load schedule with the
+  current simulated time, elapsed and remaining time, overall ETA (calibrated against runs in progress), VM memory/CPU,
+  and quick results for finished runs (mean PDR, share of degraded seconds, PDR per second).
+- **Any other task** that reports through `tools/progress.py`:
+  ```python
+  from tools.progress import report
+  report("train-xgb", "Train XGBoost", done=epoch, total=50, unit="rounds", message=f"val F1 {f1:.3f}")
+  ```
+To track a new simulation batch, add an entry to `tools/dashboard/tasks.json`.
