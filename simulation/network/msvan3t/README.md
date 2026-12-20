@@ -84,3 +84,12 @@ Build the table on the Mac (OrbStack exposes the machine's files under `~/OrbSta
 ```bash
 .venv/bin/python -m preprocessing.build_dataset ~/OrbStack/cv2x/home/$USER/runs/dataset --out data/processed/dataset.csv
 ```
+
+### Full dataset generation
+
+```bash
+python3 make_dataset_jobs.py --out dataset_jobs.txt        # 30 randomised runs (committed: dataset_jobs.txt)
+nohup ./dataset_queue.sh ~/runs/dataset_jobs.txt 5 > ~/runs/dataset_queue.log 2>&1 &   # inside Ubuntu, 5 at a time
+```
+Each run gets its own seed (SUMO `--sumo-seed` and ns-3 `RngRun`), recorded in `meta.csv`. The queue skips finished
+runs, so it can simply be restarted after an interruption. Keep the Mac awake: a sleeping Mac stalls the VM.
