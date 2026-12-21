@@ -356,6 +356,8 @@ class Collector:
         batches = self.batches(now)
         reserved = 0
         for f in glob.glob(str(self.runs / ".queue" / "*.mem")):
+            if Path(f).stem in ("hold", "pad"):  # queue throttles, not run reservations
+                continue
             try:
                 reserved += int(Path(f).read_text().strip() or 0)
             except (OSError, ValueError):

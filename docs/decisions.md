@@ -226,3 +226,39 @@ interval, changed at run time.
 - Dataset design: start every run with a long light-load phase, vary vehicle counts mainly in 50–150 (at 200 vehicles
   even light load is Degraded under the calibrated thresholds: 209 of 224 pilot windows Degraded, 0 Normal), and use
   randomised schedules so onsets occur at different times.
+
+### Dataset v1 and first centralised baseline (2026-12-21)
+
+**Dataset** (`data/processed/dataset.csv`, not in git; rebuild with `preprocessing/build_dataset.py` from the 30
+`ds*` runs listed in `simulation/network/msvan3t/dataset_jobs.txt`; pilot/control runs excluded): 6,720 rows =
+30 runs × 4 regions × ~56 one-second windows. Labels: Normal 36 %, Warning 27 %, Degraded 37 %. Degraded share rises
+with vehicle count (5 % at 50 → 62 % at 150) and CAM rate (25 % at 100 ms → 77 % at 20 ms).
+
+Observations:
+- Onsets are immediate: in 23 of 30 runs the road-wide PDR is below 0.75 in the first second of the first stress
+  phase; there is no slow drift to predict before a load step.
+- Hysteresis holds across the dataset: light-load PDR after the last stress phase is 0.38–0.93 vs 0.82–0.98 before
+  (e.g. ds014_n125 0.87 → 0.44).
+- At 150 vehicles even pre-stress light load is 0.77–0.84 (Warning).
+
+**Baseline** (`experiments/centralized_ml/train_baseline.py`; `results/baseline_h3.json`, `results/baseline_h5.json`).
+Target: Degraded in any of the next H windows (spec §5), L = 5 windows of the 12 features. Grouped 6-fold CV by run
+(each fold = one replicate per vehicle count). Fixed hyperparameters, threshold 0.5. "Onset rows" = rows whose
+current window is not Degraded, where reading the current state cannot help.
+
+| H | Model | F1 | PR-AUC | False alarms | Missed | Onset-row F1 | Onset-row recall | Onset-row FAR | Onsets warned | Mean lead (windows) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 3 | persistence | 0.829 | – | 0.048 | 0.258 | – | 0 | 0 | 0 % | 0 |
+| 3 | logistic | 0.849 | 0.936 | 0.113 | 0.177 | 0.420 | 0.343 | 0.076 | 46 % | 0.82 |
+| 3 | XGBoost | 0.851 | 0.939 | 0.099 | 0.184 | 0.416 | 0.324 | 0.062 | 42 % | 0.68 |
+| 5 | persistence | 0.780 | – | 0.038 | 0.342 | – | 0 | 0 | 0 % | 0 |
+| 5 | logistic | 0.826 | 0.926 | 0.180 | 0.197 | 0.497 | 0.441 | 0.151 | 58 % | 1.43 |
+| 5 | XGBoost | 0.829 | 0.932 | 0.184 | 0.190 | 0.503 | 0.453 | 0.157 | 57 % | 1.48 |
+
+(322 region-level onsets; per-fold F1 range 0.66–0.90, lowest on fold 0 = the moderate-only runs.)
+
+Reading: most of the headline F1 comes from persistence (degradation, once present, lasts). The models' real
+contribution is on onset rows: they catch 32–45 % of upcoming transitions about 1–1.5 s ahead, at 6–16 % false
+alarms. Linear and tree models perform the same, so the signal is simple; better gains are more likely from
+features/target design than from model choice. Spec default is H = 3 (`configs/labels.yaml`); H = 5 was run as
+well because it was proposed in discussion — **choice of H to be confirmed with the guide before FL work**.
