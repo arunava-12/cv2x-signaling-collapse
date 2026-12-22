@@ -1,0 +1,19 @@
+# Frozen before training (docs/research-spec.md §4). Do not tune for model accuracy.
+#
+# Calibrated 2026-12-20 from the light-load baseline: pilot_n100, windows 3-11 s (CAM every 100 ms, before any
+# load step), 4 regions -> 36 region-windows. Baseline PDR@150 m: mean 0.895, SD 0.038, p10 0.853, min 0.812.
+#   pdr_ok  = baseline p10, rounded           -> "indistinguishable from light load"
+#   pdr_bad = baseline mean - 4 SD, rounded   -> well outside light-load variation
+# Latency: baseline p95 latency mean 24 ms, max 31 ms; keep the application-level values (CAM budget 100 ms).
+# The spec's draft values (0.95 / 0.90) are unreachable in ms-van3t even at light load (half-duplex and
+# propagation losses within 150 m), so they would label every window Degraded.
+window_s: 1.0
+target_distance_m: 150
+thresholds:
+  pdr_ok: 0.85
+  pdr_bad: 0.75
+  lat_ok_ms: 50
+  lat_bad_ms: 100
+prediction:
+  lookback: 5
+  horizon: 3

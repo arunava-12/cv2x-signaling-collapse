@@ -191,6 +191,9 @@ Dataset instrumentation added for B (patches in `simulation/network/msvan3t/patc
 
 ### Pilot dataset runs: degradation persists after overload (2026-12-20)
 
+> **Superseded in part (2026-12-22):** the persistence comes from the fixed 20 ms reservation period. See
+> "Reservation-period test" below. It is not evidence of collapse in general.
+
 60 s runs on the ring, 10 MHz, RRI 20 ms, CAM schedule 100 → 50 → 20 → 50 → 100 → 20 ms
 (`0:100,12:50,22:20,32:50,42:100,50:20`). Mean PDR@150 m per phase:
 
@@ -229,6 +232,9 @@ interval, changed at run time.
 
 ### Dataset v1 and first centralised baseline (2026-12-21)
 
+> **Superseded in part (2026-12-22):** onset counts, warning times and the H = 3 / 5 comparison below use the old
+> definitions; see "Stricter warning metrics" at the end.
+
 **Dataset** (`data/processed/dataset.csv`, not in git; rebuild with `preprocessing/build_dataset.py` from the 30
 `ds*` runs listed in `simulation/network/msvan3t/dataset_jobs.txt`; pilot/control runs excluded): 6,720 rows =
 30 runs × 4 regions × ~56 one-second windows. Labels: Normal 36 %, Warning 27 %, Degraded 37 %. Degraded share rises
@@ -262,3 +268,75 @@ contribution is on onset rows: they catch 32–45 % of upcoming transitions abou
 alarms. Linear and tree models perform the same, so the signal is simple; better gains are more likely from
 features/target design than from model choice. Spec default is H = 3 (`configs/labels.yaml`); H = 5 was run as
 well because it was proposed in discussion — **choice of H to be confirmed with the guide before FL work**.
+
+### Reservation-period test: why delivery stays low after overload (2026-12-22)
+
+100 vehicles, CAM 100 → 20 (at 10 s) → 100 ms (at 20 s), `rri_test_queue.sh`, data in `results/msvan3t_rri_test.csv`.
+New option `--rri-schedule` changes the reservation period (RRI) at run time; each UE switches within 1 s, drops its grant
+and selects afresh.
+
+| Run | PDR 3–10 s | 11–20 s (overload) | 30–40 s | 50–59 s | 75–89 s |
+|---|---|---|---|---|---|
+| RRI fixed 20 ms, seed 1 | 0.916 | 0.587 | 0.665 | 0.659 | 0.712 |
+| RRI fixed 20 ms, seed 2 | 0.895 | 0.574 | 0.576 | 0.573 | – |
+| fixed, always reselect (keep = 0) | 0.904 | 0.596 | 0.716 | 0.724 | – |
+| fixed, one fresh selection at 20 s | 0.864 | 0.590 | 0.649 | 0.693 | – |
+| **RRI follows CAM interval, seed 1** | 0.965 | 0.617 | **0.977** | **0.967** | – |
+| **RRI follows CAM interval, seed 2** | 0.946 | 0.563 | **0.975** | **0.968** | – |
+
+- **The persistence needs the RRI / CAM mismatch.** With matched periods delivery recovers fully, in both seeds. With the
+  fixed period it does not recover within 70 s, and fresh selection alone does not help.
+- Overload itself still degrades delivery to ~0.6 in every variant.
+- **Matching costs delay:** after the overload, p95 latency is ~96 ms against ~40 ms. Under the frozen thresholds 97 % of
+  matched post-overload windows are therefore Warning (latency > 50 ms), and 4 of 116 per seed Degraded by latency alone.
+- Scope: 100 vehicles, two seeds, one overload shape. Why the fixed period stays bad after an overload but not before it is
+  still not explained at slot level.
+
+**Consequences.** (1) Do not present the persistence as general evidence of collapse. (2) 1,105 of 2,490 Degraded labels
+in dataset v1 (44 %) are light-load windows after an overload, so v1 and its baselines partly reflect this setting.
+(3) PROPOSED: dataset v2 with RRI matched to the CAM interval, abrupt and gradual overloads, thresholds recalibrated from a
+matched light-load baseline before training. (4) Matching the RRI is a strong non-ML baseline for D-004; any predictive
+mitigation has to beat it.
+
+### Stricter warning metrics (2026-12-22, dataset v1)
+
+Definitions in `docs/research-spec.md` §6. 322 onsets → **106 sustained** ones; 74 of them start at a load increase.
+Thresholds from inner cross-validation on training runs, ≤ 10 % false alarms on not-yet-Degraded windows.
+
+| H | Model | Recall* | Precision* | PR-AUC* | FAR* | Onsets warned | Usable warning | False episodes / region-min |
+|---|---|---|---|---|---|---|---|---|
+| 3 | logistic | 0.391 | 0.529 | 0.466 | 0.092 | 25 % | 18 % | 1.3 |
+| 3 | XGBoost | 0.377 | 0.552 | 0.495 | 0.081 | 25 % | 15 % | 1.4 |
+| 5 | logistic | 0.328 | 0.625 | 0.545 | 0.089 | 27 % | 22 % | 0.8 |
+| 5 | XGBoost | 0.319 | 0.657 | 0.563 | 0.075 | 28 % | 20 % | 0.9 |
+
+\* on windows that are not yet Degraded. At an equal false-alarm budget the horizons are close; H = 3 stays the main target
+because it was fixed beforehand. The earlier "about 1 s of warning" claim is withdrawn. Other checks: latency alone caused 4 of
+2,490 Degraded labels; `cand_ref` replaced by the fixed pool size (80) with no change to the data; without PDR, latency
+and neighbour counts XGBoost F1 (H = 3) falls from 0.851 to 0.765, below persistence (0.829).
+
+### Label limits version 2 (DECIDED 2026-12-22)
+
+Normal: PDR ≥ 0.90. Warning: 0.80–0.90. Degraded: PDR < 0.80. **Delay no longer labels**; it is still measured, reported and
+used as an input. File: `configs/labels.yaml`; version 1 is kept in `configs/labels_v1.yaml` and still reproduces dataset v1.
+
+Calibration: 10 light-load runs (CAM 100 ms, matched reservations, 40 s, 50–150 vehicles, 2 seeds;
+`results/msvan3t_light_load.csv`, 1,440 region-windows).
+
+| Vehicles | Mean PDR | p10 | Lowest window | Normal under v2 |
+|---|---|---|---|---|
+| 50 | 0.995 | 0.992 | 0.856 | 99 % |
+| 75 | 0.978 | 0.938 | 0.832 | 96 % |
+| 100 | 0.973 | 0.938 | 0.889 | 99 % |
+| 125 | 0.961 | 0.933 | 0.865 | 98 % |
+| 150 | 0.934 | 0.908 | 0.821 | 92 % |
+
+- Limits come from the densest case, so a quiet network is not labelled Warning just for being dense.
+- p95 delay settles at 89–95 ms at every vehicle count without overload. Likely cause (not verified at slot level): a message
+  waits for the next reserved slot, up to one 100 ms period. A delay limit would label that, not congestion.
+- Known effect: abrupt overloads jump from Normal to Degraded, so Warning may be rare outside the gradual runs.
+
+**Dataset v2 is prepared but not started** (waiting for the go-ahead; guide question B1): 60 runs of 60 s in
+`simulation/network/msvan3t/dataset_v2_jobs.txt`, 30 abrupt (`v2_NNN`) and 30 gradual (`v2_gNNN`, 100 → 80 → 60 → 50 → 40 → 30 →
+20 ms, some with a milder peak), new seeds, `RRISCHED=match`. The simulator now accepts every 10 ms reservation period up to
+100 ms; a repeated light-load run gave a byte-identical packet log.

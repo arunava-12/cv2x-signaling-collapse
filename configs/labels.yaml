@@ -1,19 +1,20 @@
+# Label limits, version 2 (approved 2026-12-22). For dataset v2: reservation period matched to the CAM interval.
+# Version 1 (dataset v1, fixed 20 ms reservations) is kept in configs/labels_v1.yaml.
 # Frozen before training (docs/research-spec.md §4). Do not tune for model accuracy.
 #
-# Calibrated 2026-12-20 from the light-load baseline: pilot_n100, windows 3-11 s (CAM every 100 ms, before any
-# load step), 4 regions -> 36 region-windows. Baseline PDR@150 m: mean 0.895, SD 0.038, p10 0.853, min 0.812.
-#   pdr_ok  = baseline p10, rounded           -> "indistinguishable from light load"
-#   pdr_bad = baseline mean - 4 SD, rounded   -> well outside light-load variation
-# Latency: baseline p95 latency mean 24 ms, max 31 ms; keep the application-level values (CAM budget 100 ms).
-# The spec's draft values (0.95 / 0.90) are unreachable in ms-van3t even at light load (half-duplex and
-# propagation losses within 150 m), so they would label every window Degraded.
+# Calibrated from results/msvan3t_light_load.csv: CAM every 100 ms, matched reservations, no overload; 50-150 vehicles,
+# 2 seeds each, windows 3-38 s, 4 regions -> 1440 region-windows. The densest case (150 vehicles) sets the limits:
+#   pdr_ok  = its p10 (0.908), rounded  -> 92-99 % of light-load windows are Normal at every vehicle count
+#   pdr_bad = 0.80, below the lowest light-load window of any run (0.821) -> no light-load window is Degraded
+# Delay is measured and reported but does not label: with 100 ms reservations p95 settles at 89-95 ms at every vehicle
+# count without any overload, so a delay limit would label the reservation period, not congestion.
 window_s: 1.0
 target_distance_m: 150
 thresholds:
-  pdr_ok: 0.85
-  pdr_bad: 0.75
-  lat_ok_ms: 50
-  lat_bad_ms: 100
+  pdr_ok: 0.90
+  pdr_bad: 0.80
+  lat_ok_ms: null
+  lat_bad_ms: null
 prediction:
   lookback: 5
   horizon: 3

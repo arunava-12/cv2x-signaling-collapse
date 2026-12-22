@@ -33,9 +33,9 @@ One row per (client = ring region, scenario = run, seed, window). Every feature 
 | `n_senders` | vehicles transmitting in the region | per-packet log |
 | `tx_per_sender` | CAMs per vehicle per window (offered load) | per-packet log |
 | `neighbours_mean` | vehicles within 150 m of a sender (density) | per-packet log |
-| `occupancy`, `cand_mean`, `cand_min` | share of candidate resources excluded by sensing (a CBR proxy seen by the UE); mean / min remaining candidates, normalised | SPS reselection trace (last value carried forward) |
+| `occupancy`, `cand_mean`, `cand_min` | share of candidate resources excluded by sensing (**sensing occupancy**, not CBR: saturates near the 20 % candidate floor and can fall during post-overload degradation); mean / min remaining candidates, normalised | SPS reselection trace (last value carried forward) |
 | `resel_per_ue`, `kept_frac`, `resel_events` | SPS (implicit) signaling activity | SPS reselection trace |
-| `pdr`, `latency_mean_ms`, `latency_p95_ms` | current performance (also used for the label) | per-packet log |
+| `pdr`, `latency_mean_ms`, `latency_p95_ms` | current performance (`pdr` also sets the label) | per-packet log |
 
 Not available from the simulator and therefore not used: true per-vehicle CBR (ms-van3t's metric is summed airtime),
 CQI, RRC metrics, SINR per packet. `cam_interval_ms` and `vehicles` are kept in the table for analysis only, not as
@@ -45,16 +45,14 @@ model inputs.
 
 Thresholds are set from **baseline (low-density) runs** and frozen before any model is trained.
 
-| Label | Rule (initial proposal) |
+| Label | Rule (version 2, 2026-12-22) |
 | --- | --- |
-| 0 Normal | PDR@d ≥ `pdr_ok` **and** p95 latency ≤ `lat_ok` |
-| 1 Warning | not Normal and not Degraded |
-| 2 Degraded | PDR@d < `pdr_bad` **or** p95 latency > `lat_bad` |
+| 0 Normal | PDR@150 m ≥ 0.90 |
+| 1 Warning | 0.80 ≤ PDR@150 m < 0.90 |
+| 2 Degraded | PDR@150 m < 0.80 |
 
-Calibrated values (2026-12-20, from the light-load baseline; derivation in `configs/labels.yaml`): `pdr_ok = 0.85`,
-`pdr_bad = 0.75`, `lat_ok = 50 ms`, `lat_bad = 100 ms`, `d` = 150 m. (Draft values 0.95 / 0.90 were unreachable in
-ms-van3t even at light load.)
-(Latency budget for cooperative awareness is commonly cited as ~100 ms — confirm with a citation.)
+p95 latency is measured and reported but does not label. Derivation: `configs/labels.yaml` and `docs/decisions.md`.
+Version 1 (dataset v1, fixed 20 ms reservations) used PDR 0.85 / 0.75 and p95 latency 50 / 100 ms: `configs/labels_v1.yaml`.
 
 ## 5. Future-risk label (Task B — main contribution)
 
@@ -69,8 +67,13 @@ Leakage rules:
 
 ## 6. Metrics
 
-- ML: precision, recall, F1, PR-AUC, false-alarm rate, missed-detection rate, **lead time**
-  (windows between first positive prediction and degradation onset).
+- ML (updated 2026-12-22): lead with recall, precision and PR-AUC on windows that are **not yet Degraded**, always next to
+  the persistence baseline. Overall F1 is secondary because persistence already scores high.
+- Onset = 3 non-Degraded windows followed by 3 Degraded ones (`labeling.sustained_onsets`), so flicker is not counted.
+- **Usable warning** = (k − 1) × W − 0.5 s for an alarm starting k windows ahead: features exist only after their window
+  ends, and packets are scored 0.5 s later. Report the distribution over warned onsets and the missed share separately.
+- False alarms as episodes per region-minute. Thresholds are chosen on training runs for a common false-alarm budget.
+- Report abrupt and gradual load scenarios separately.
 - FL: rounds, bytes uploaded, convergence, per-client F1 under non-IID data.
 - Network: PDR, p95 latency, collision rate, reselections (signaling overhead), recovery time, mitigation-action count.
 

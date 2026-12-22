@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from preprocessing.labeling import DEGRADED, NORMAL, WARNING, health_label, lead_time, make_windows
+from preprocessing.labeling import DEGRADED, NORMAL, WARNING, Thresholds, health_label, lead_time, make_windows
 
 
 def _run(pdr, client="A", seed=0):
@@ -15,6 +15,12 @@ def _run(pdr, client="A", seed=0):
 def test_health_label():
     df = _run([0.99, 0.92, 0.80])
     assert health_label(df).tolist() == [NORMAL, WARNING, DEGRADED]
+
+
+def test_health_label_can_ignore_latency():
+    df = _run([0.95, 0.85, 0.70]).assign(latency_p95_ms=500.0)
+    th = Thresholds(pdr_ok=0.90, pdr_bad=0.80, lat_ok_ms=None, lat_bad_ms=None)
+    assert health_label(df, th).tolist() == [NORMAL, WARNING, DEGRADED]
 
 
 def test_windows_do_not_leak_or_cross_runs():

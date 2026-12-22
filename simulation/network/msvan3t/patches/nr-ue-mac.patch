@@ -1,5 +1,5 @@
---- a/src/nr/model/nr-ue-mac.h	2026-12-19 12:42:01.651542763 +0530
-+++ b/src/nr/model/nr-ue-mac.h	2026-12-19 13:06:19.884568173 +0530
+--- a/src/nr/model/nr-ue-mac.h
++++ b/src/nr/model/nr-ue-mac.h
 @@ -1116,6 +1116,14 @@
     * SlPsschUeMacStatParameters (see nr-sl-phy-mac-common.h)
     */
@@ -15,8 +15,8 @@
  
    /**
     * Trace information regarding RLC PDU reception from MAC
---- a/src/nr/model/nr-ue-mac.cc	2026-12-19 12:42:01.651110181 +0530
-+++ b/src/nr/model/nr-ue-mac.cc	2026-12-19 13:13:33.491550008 +0530
+--- a/src/nr/model/nr-ue-mac.cc
++++ b/src/nr/model/nr-ue-mac.cc
 @@ -43,6 +43,11 @@
  #include "nr-sl-mac-pdu-tag.h"
  #include "ns3/lte-rlc-tag.h"
@@ -280,3 +280,23 @@
                if (!filteredReso.empty ())
                  {
                    //we ask the scheduler for resources only if the filtered list is not empty.
+@@ -2469,6 +2590,19 @@
+ {
+   NS_LOG_FUNCTION (this << rsvp);
+   m_pRsvpTx = rsvp;
++  // cv2x-signaling-collapse: when set at run time, drop current grants so that the next data triggers a fresh
++  // selection. Otherwise an old grant would keep its old slots while its SCI announced the new period.
++  // At configuration time there are no grants, so behaviour is unchanged unless the period is set mid-run.
++  for (auto &g : m_grantInfo)
++    {
++      if (g.second.tbTxCounter > 0 && g.second.tbTxCounter < g.second.nSelected)
++        {
++          m_nrSlHarq->RecvNrSlHarqFeedback (g.first, g.second.nrSlHarqId);  // release the unfinished TB
++        }
++      g.second.tbTxCounter = 0;
++      g.second.slResoReselCounter = 0;
++      g.second.slotAllocations.clear ();
++    }
+ }
+ 
+ Time

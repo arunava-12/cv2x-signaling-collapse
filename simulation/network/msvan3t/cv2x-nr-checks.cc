@@ -68,6 +68,30 @@ static void ChangeTxPower (double dbm)
                DoubleValue (dbm));
   std::cout << "TXPOWER-CHANGE," << Simulator::Now ().GetSeconds () << "," << dbm << std::endl;
 }
+// Apply a reservation period to one UE at run time (also forces a fresh resource selection).
+static void SetUeRri (uint32_t nodeId, uint32_t ms)
+{
+  Config::Set ("/NodeList/" + std::to_string (nodeId) +
+               "/DeviceList/*/$ns3::NrUeNetDevice/ComponentCarrierMapUe/*/NrUeMac/ReservationPeriod",
+               TimeValue (MilliSeconds (ms)));
+}
+// Schedule "t0:ms,t1:ms,..."; each UE switches at t + U(0,1) s so that they do not all reselect at once.
+static void ScheduleRri (const std::string &sched, const NodeContainer &ues)
+{
+  Ptr<UniformRandomVariable> u = CreateObject<UniformRandomVariable> ();
+  std::stringstream ss (sched);
+  std::string item;
+  while (std::getline (ss, item, (char) 44))
+    {
+      size_t c = item.find (":");
+      double t = std::stod (item.substr (0, c));
+      uint32_t ms = std::stoul (item.substr (c + 1));
+      for (uint32_t i = 0; i < ues.GetN (); ++i)
+        {
+          Simulator::Schedule (Seconds (t + u->GetValue (0, 1)), &SetUeRri, ues.Get (i)->GetId (), ms);
+        }
+    }
+}
 // ------------------------------------------------------------------------------------------
 
 NS_LOG_COMPONENT_DEFINE("v2v-nrv2x");
@@ -304,6 +328,8 @@ main (int argc, char *argv[])
   cmd.AddValue ("skip-idle", "NrUeMac::SkipIdleResourceSelection", skipIdle);
   cmd.AddValue ("sumo-port", "TraCI port (use distinct ports for parallel runs)", sumoPort);
   cmd.AddValue ("cam-schedule", "Time-varying CAM interval 't0:ms,t1:ms,...' (seconds:ms)", g_camSchedule);
+  std::string rriSchedule = "";
+  cmd.AddValue ("rri-schedule", "Run-time reservation period t0:ms,t1:ms,... (forces fresh selection at each step)", rriSchedule);
   cmd.AddValue ("pkt-log", "Per-packet delivery log (CSV)", g_pktLog);
   cmd.AddValue ("veh-map", "SUMO vehicle id -> ns-3 node -> IMSI map (CSV)", g_vehMapPath);
   cmd.AddValue ("prr-timeout", "Seconds after sending at which a packet is scored", g_prrTimeout);
@@ -552,6 +578,9 @@ main (int argc, char *argv[])
   ptrFactory->SetSlFreqResourcePscch (10); // PSCCH RBs
   ptrFactory->SetSlSubchannelSize (slSubchannelSize);
   ptrFactory->SetSlMaxNumPerReserve (slMaxNumPerReserve);
+  // Allow every 10 ms step up to 100 ms, so that --rri-schedule can follow gradual CAM-rate changes.
+  std::array<uint16_t, 16> rsvpList = {0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 300, 500, 1000};
+  ptrFactory->SetSlResourceReservePeriodList (rsvpList);
   //Once parameters are configured, we can create the pool
   LteRrcSap::SlResourcePoolNr pool = ptrFactory->CreatePool ();
   slResourcePoolNr = pool;
@@ -831,6 +860,7 @@ main (int argc, char *argv[])
     {
       Simulator::Schedule (Seconds (changeAt), &ChangeTxPower, txPowerChange);
     }
+  if (rriSchedule != "") ScheduleRri (rriSchedule, allSlUesContainer);
   Simulator::Schedule (Seconds (1), &Progress);
   Simulator::Stop (Seconds(simTime));
 

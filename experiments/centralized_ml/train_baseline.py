@@ -1,17 +1,20 @@
-"""Centralised baseline for Task B: predict "Degraded in any of the next H windows" (docs/research-spec.md §5).
+"""Centralised baseline for Task B: predict "Degraded in any of the next H windows" (docs/research-spec.md §5-6).
 
 Inputs are the FEATURES of windows t-L+1 .. t, flattened (no window after t is used).
 Evaluation is grouped cross-validation by run: each fold holds out whole runs (one replicate per vehicle
 count), so no run contributes to both training and testing. Hyperparameters are fixed, not tuned.
 
-Models:
-  persistence   predict 1 if window t is Degraded (the "just read the current state" reference)
-  logistic      standardised logistic regression
-  xgboost       gradient-boosted trees, fixed settings
+Models: persistence (Degraded now -> Degraded next), standardised logistic regression, XGBoost.
 
-Metrics are reported on all rows and on the "onset" subset (rows whose window t is not Degraded), where
-persistence can only say 0 and a model has to anticipate. Lead time per degradation onset follows
-preprocessing.labeling.lead_time.
+Alarm thresholds: a fixed 0.5, and one chosen per fold so that at most `--far` of the not-yet-Degraded rows raise a
+false alarm. That threshold comes from inner cross-validation on the training runs only, never from test runs.
+
+Metrics:
+  all / not_yet_degraded   row metrics; in the second subset the current window is not Degraded
+  onsets                   sustained onsets (3 non-Degraded windows, then 3 Degraded): share warned, warning length over
+                           warned onsets, and usable warning after the feature delay (labeling.usable_margin_s)
+  false_episodes_per_min   alarm episodes on non-Degraded windows with no Degraded window within H, per
+                           region-minute of non-Degraded time
 
 Usage:
   python -m experiments.centralized_ml.train_baseline data/processed/dataset.csv --horizon 3 --out results/baseline_h3.json
@@ -21,7 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -34,89 +37,129 @@ from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 
 from preprocessing.build_dataset import FEATURES
-from preprocessing.labeling import DEGRADED, RUN_KEYS, lead_time, make_windows
+from preprocessing.labeling import (DEGRADED, RUN_KEYS, make_windows, sustained_onsets, usable_margin_s,
+                                    warning_windows)
+
+ONSET_K = 3
 
 
 def assign_folds(scenarios: pd.Series) -> dict[str, int]:
     """Fold k = the k-th run (sorted by id) of every vehicle count, e.g. ds005_n150 -> rep 0 of n150."""
-    runs = sorted(set(scenarios))
     by_n: dict[str, list[str]] = {}
-    for r in runs:
+    for r in sorted(set(scenarios)):
         m = re.search(r"_n(\d+)$", r)
         by_n.setdefault(m.group(1) if m else "?", []).append(r)
-    return {r: i for group in by_n.values() for i, r in enumerate(sorted(group))}
+    return {r: i for group in by_n.values() for i, r in enumerate(group)}
 
 
-def models(seed: int = 0):
-    return {
-        "logistic": make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)),
-        "xgboost": XGBClassifier(n_estimators=300, max_depth=4, learning_rate=0.05, subsample=0.8,
-                                 colsample_bytree=0.8, eval_metric="logloss", random_state=seed, n_jobs=4),
-    }
+def make_model(name: str, seed: int = 0):
+    if name == "logistic":
+        return make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000))
+    return XGBClassifier(n_estimators=300, max_depth=4, learning_rate=0.05, subsample=0.8, colsample_bytree=0.8,
+                         eval_metric="logloss", random_state=seed, n_jobs=4)
+
+
+def fit_prob(name, X, y, tr, te):
+    return make_model(name).fit(X[tr], y[tr]).predict_proba(X[te])[:, 1]
+
+
+def threshold_for_far(prob: np.ndarray, y: np.ndarray, far: float) -> float:
+    """Lowest threshold (alarm if prob >= threshold) whose false-alarm rate on the given rows is <= far."""
+    neg = np.sort(prob[y == 0])[::-1]
+    allowed = int(np.floor(far * len(neg)))
+    return float(np.nextafter(neg[allowed], np.inf)) if allowed < len(neg) else 0.0
 
 
 def scores(y: np.ndarray, pred: np.ndarray, prob: np.ndarray | None) -> dict:
-    tn, fp, fn, tp = confusion_matrix(y, pred, labels=[0, 1]).ravel()
-    prec = tp / (tp + fp) if tp + fp else float("nan")
-    rec = tp / (tp + fn) if tp + fn else float("nan")
+    tn, fp, fn, tp = (int(v) for v in confusion_matrix(y, pred, labels=[0, 1]).ravel())
+    prec = tp / (tp + fp) if tp + fp else None
+    rec = tp / (tp + fn) if tp + fn else None
     return {
-        "n": int(len(y)), "positive_rate": float(y.mean()) if len(y) else float("nan"),
-        "precision": prec, "recall": rec,
-        "f1": 2 * prec * rec / (prec + rec) if prec + rec else 0.0,
-        "pr_auc": float(average_precision_score(y, prob)) if prob is not None and 0 < y.sum() < len(y)
-        else float("nan"),
-        "false_alarm_rate": fp / (fp + tn) if fp + tn else float("nan"),
-        "missed_rate": fn / (fn + tp) if fn + tp else float("nan"),
+        "n": len(y), "positive_rate": float(np.mean(y)), "precision": prec, "recall": rec,
+        "f1": 2 * tp / (2 * tp + fp + fn) if tp + fp + fn else None,
+        "pr_auc": float(average_precision_score(y, prob)) if prob is not None and 0 < y.sum() < len(y) else None,
+        "false_alarm_rate": fp / (fp + tn) if fp + tn else None,
+        "missed_rate": 1 - rec if rec is not None else None,
     }
 
 
-def onset_leads(df: pd.DataFrame, meta: pd.DataFrame, pred: np.ndarray) -> list[int]:
-    """Lead time (windows) for every degradation onset, using full-length per-run prediction series."""
-    p = meta.assign(pred=pred)
-    leads = []
-    for keys, run in df.sort_values("window").groupby(RUN_KEYS, sort=False):
-        series = np.zeros(len(run), dtype=int)
-        pos = dict(zip(run["window"], range(len(run))))
-        sub = p[(p[RUN_KEYS] == pd.Series(keys, index=RUN_KEYS)).all(axis=1)]
-        for w, v in zip(sub["window"], sub["pred"]):
-            series[pos[w]] = v
-        leads += lead_time(series, run["health"].to_numpy())
-    return leads
+def event_scores(runs: list[tuple[np.ndarray, np.ndarray]], horizon: int) -> dict:
+    """runs = [(health, pred)] per region-run, one value per window. See the module docstring for definitions."""
+    warn, false_eps, ok_windows = [], 0, 0
+    for health, pred in runs:
+        bad = health == DEGRADED
+        warn += [warning_windows(pred, t, health) for t in sustained_onsets(health, ONSET_K)]
+        ok_windows += int((~bad).sum())
+        alarm = (pred == 1) & ~bad
+        for t in np.flatnonzero(alarm):
+            last = t + 1 == len(alarm) or not alarm[t + 1]
+            if last and t + horizon < len(bad) and not bad[t + 1:t + 1 + horizon].any():
+                false_eps += 1
+    w = np.array(warn)
+    hit = w[w > 0]
+    margin = np.array([usable_margin_s(v) for v in w])
+    return {
+        "onsets": len(w), "warned_share": float((w > 0).mean()), "missed_share": float((w == 0).mean()),
+        "usable_share": float((margin > 0).mean()),
+        "warned_windows_counts": {str(k): v for k, v in sorted(Counter(hit.tolist()).items())},
+        "median_windows_warned_only": float(np.median(hit)) if len(hit) else None,
+        "median_usable_s_warned_only": float(np.median(margin[w > 0])) if len(hit) else None,
+        "false_episodes_per_min": 60 * false_eps / ok_windows,
+    }
 
 
-def evaluate(df: pd.DataFrame, lookback: int, horizon: int, seed: int = 0) -> dict:
-    X3, y, meta = make_windows(df, FEATURES, lookback=lookback, horizon=horizon)
+def evaluate(df: pd.DataFrame, lookback: int, horizon: int, far: float = 0.10) -> dict:
+    df = df.sort_values([*RUN_KEYS, "window"]).reset_index(drop=True)
+    # horizon=0 gives inputs for every window with enough history, so onsets near the end of a run can be warned too;
+    # rows whose horizon passes the end of the run are excluded from training and row metrics (`scored`).
+    X3, _, meta = make_windows(df, FEATURES, lookback=lookback, horizon=0)
+    _, y_s, meta_s = make_windows(df, FEATURES, lookback=lookback, horizon=horizon)
     X = X3.reshape(len(X3), -1)
-    current = df.set_index([*RUN_KEYS, "window"])["health"]
-    cur_deg = (current.loc[list(meta.itertuples(index=False, name=None))].to_numpy() == DEGRADED)
+    lab = meta.merge(meta_s.assign(y=y_s), on=[*RUN_KEYS, "window"], how="left")["y"]
+    scored = lab.notna().to_numpy()
+    y = lab.fillna(0).astype(int).to_numpy()
+    now = meta.merge(df[[*RUN_KEYS, "window", "health"]], on=[*RUN_KEYS, "window"])["health"].to_numpy() == DEGRADED
     folds = meta["scenario"].map(assign_folds(meta["scenario"])).to_numpy()
+    ids = np.unique(folds)
 
-    out = {"persistence": (cur_deg.astype(int), cur_deg.astype(float), 0.0)}
-    for name in models():
-        pred, prob, fit_s = np.zeros(len(y), int), np.zeros(len(y)), 0.0
-        for k in np.unique(folds):
-            tr, te = folds != k, folds == k
-            m = models(seed)[name]
-            t0 = time.perf_counter(); m.fit(X[tr], y[tr]); fit_s += time.perf_counter() - t0
-            prob[te] = m.predict_proba(X[te])[:, 1]
-        pred = (prob >= 0.5).astype(int)
-        out[name] = (pred, prob, fit_s)
+    out = {"persistence": {"0.5": now.astype(int)}}
+    probs, thresholds = {}, {}
+    for name in ("logistic", "xgboost"):
+        prob, budget = np.zeros(len(y)), np.zeros(len(y), int)
+        thresholds[name] = []
+        for k in ids:
+            tr, te = (folds != k) & scored, folds == k
+            prob[te] = fit_prob(name, X, y, tr, te)
+            inner, seen = np.zeros(len(y)), tr & ~now
+            for j in ids[ids != k]:
+                val = seen & (folds == j)
+                inner[val] = fit_prob(name, X, y, tr & (folds != j), val)
+            th = threshold_for_far(inner[seen], y[seen], far)
+            thresholds[name].append(round(th, 3))
+            budget[te] = prob[te] >= th
+        probs[name] = prob
+        out[name] = {"0.5": (prob >= 0.5).astype(int), "far_budget": budget}
 
-    res = {"lookback": lookback, "horizon": horizon, "rows": int(len(y)), "runs": int(meta["scenario"].nunique()),
-           "folds": int(len(np.unique(folds))), "positive_rate": float(y.mean()), "models": {}}
-    onset = ~cur_deg
-    for name, (pred, prob, fit_s) in out.items():
-        per_fold = [scores(y[folds == k], pred[folds == k], prob[folds == k])["f1"] for k in np.unique(folds)]
-        leads = onset_leads(df, meta, pred)
-        res["models"][name] = {
-            "all": scores(y, pred, None if name == "persistence" else prob),
-            "onset_rows": scores(y[onset], pred[onset], None if name == "persistence" else prob[onset]),
-            "f1_per_fold": per_fold,
-            "onsets": len(leads),
-            "onsets_warned": float(np.mean([v > 0 for v in leads])) if leads else float("nan"),
-            "mean_lead_windows": float(np.mean(leads)) if leads else float("nan"),
-            "fit_s_total": round(fit_s, 2),
-        }
+    pos = {key: i for i, key in enumerate(meta.itertuples(index=False, name=None))}
+    groups = []
+    for keys, run in df.groupby(RUN_KEYS, sort=False):
+        idx = np.array([pos.get((*keys, w), -1) for w in run["window"]])
+        groups.append((run["health"].to_numpy(), idx))
+
+    res = {"lookback": lookback, "horizon": horizon, "far_budget": far, "runs": int(meta["scenario"].nunique()),
+           "folds": len(ids), "rows": int(scored.sum()), "onset_rule_windows": ONSET_K, "models": {}}
+    sub = scored & ~now
+    for name, preds in out.items():
+        prob = probs.get(name)
+        res["models"][name] = {"thresholds_far_budget": thresholds.get(name)}
+        for rule, pred in preds.items():
+            runs = [(h, np.where(i >= 0, pred[i], 0)) for h, i in groups]
+            res["models"][name][rule] = {
+                "all": scores(y[scored], pred[scored], None if prob is None else prob[scored]),
+                "not_yet_degraded": scores(y[sub], pred[sub], None if prob is None else prob[sub]),
+                "f1_per_fold": [scores(y[scored & (folds == k)], pred[scored & (folds == k)], None)["f1"] for k in ids],
+                "onset_events": event_scores(runs, horizon),
+            }
     return res
 
 
@@ -126,22 +169,26 @@ def main() -> None:
     ap.add_argument("--labels", default="configs/labels.yaml")
     ap.add_argument("--lookback", type=int)
     ap.add_argument("--horizon", type=int)
+    ap.add_argument("--far", type=float, default=0.10, help="false-alarm budget on not-yet-Degraded rows")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     cfg = yaml.safe_load(Path(a.labels).read_text())["prediction"]
-    L, H = a.lookback or cfg["lookback"], a.horizon or cfg["horizon"]
-    res = evaluate(pd.read_csv(a.dataset), L, H)
+    res = evaluate(pd.read_csv(a.dataset), a.lookback or cfg["lookback"], a.horizon or cfg["horizon"], a.far)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(a.out).write_text(json.dumps(res, indent=2))
-    print(f"L={L} H={H} rows={res['rows']} runs={res['runs']} folds={res['folds']} "
-          f"positive={res['positive_rate']:.3f}")
-    print(f"{'model':12} {'F1':>6} {'PR-AUC':>7} {'FAR':>6} {'miss':>6} | {'onset F1':>8} {'onset rec':>9} "
-          f"{'onset FAR':>9} | {'warned':>6} {'lead':>5}")
+    Path(a.out).write_text(json.dumps(res, indent=2) + "\n")
+
+    def f(v, w=6):
+        return f"{v:{w}.3f}" if v is not None else " " * (w - 1) + "-"
+
+    print(f"H={res['horizon']} rows={res['rows']} runs={res['runs']} FAR budget={a.far}")
+    print("model       rule       |  F1 all | not yet: rec   prec  prauc    FAR | onsets warned usable  median falseEp/min")
     for n, m in res["models"].items():
-        a_, o = m["all"], m["onset_rows"]
-        print(f"{n:12} {a_['f1']:6.3f} {a_['pr_auc']:7.3f} {a_['false_alarm_rate']:6.3f} {a_['missed_rate']:6.3f} | "
-              f"{o['f1']:8.3f} {o['recall']:9.3f} {o['false_alarm_rate']:9.3f} | "
-              f"{m['onsets_warned']:6.2f} {m['mean_lead_windows']:5.2f}")
+        for rule in ("0.5", "far_budget"):
+            if rule in m:
+                r = m[rule]; o = r["not_yet_degraded"]; e = r["onset_events"]
+                print(f"{n:11} {rule:10} | {f(r['all']['f1'], 7)} | {f(o['recall'], 12)} {f(o['precision'])} "
+                      f"{f(o['pr_auc'])} {f(o['false_alarm_rate'])} | {e['onsets']:6d} {f(e['warned_share'])} "
+                      f"{f(e['usable_share'])} {f(e['median_windows_warned_only'])} {f(e['false_episodes_per_min'])}")
 
 
 if __name__ == "__main__":

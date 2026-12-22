@@ -20,15 +20,17 @@ class Thresholds:
 
     pdr_ok: float = 0.95
     pdr_bad: float = 0.90
-    lat_ok_ms: float = 50.0
-    lat_bad_ms: float = 100.0
+    lat_ok_ms: float | None = 50.0    # None = delay does not affect the label
+    lat_bad_ms: float | None = 100.0
 
 
 def health_label(df: pd.DataFrame, th: Thresholds = Thresholds(),
                  pdr_col: str = "pdr", lat_col: str = "latency_p95_ms") -> pd.Series:
-    """Label each window Normal / Warning / Degraded from PDR and p95 latency."""
-    degraded = (df[pdr_col] < th.pdr_bad) | (df[lat_col] > th.lat_bad_ms)
-    normal = (df[pdr_col] >= th.pdr_ok) & (df[lat_col] <= th.lat_ok_ms)
+    """Label each window Normal / Warning / Degraded from PDR and, unless its limits are None, p95 latency."""
+    lat_bad = df[lat_col] > th.lat_bad_ms if th.lat_bad_ms is not None else False
+    lat_ok = df[lat_col] <= th.lat_ok_ms if th.lat_ok_ms is not None else True
+    degraded = (df[pdr_col] < th.pdr_bad) | lat_bad
+    normal = (df[pdr_col] >= th.pdr_ok) & lat_ok
     label = np.where(degraded, DEGRADED, np.where(normal, NORMAL, WARNING))
     return pd.Series(label, index=df.index, name="health")
 
@@ -71,3 +73,30 @@ def lead_time(y_pred: np.ndarray, health: np.ndarray) -> list[int]:
             t -= 1
         leads.append(int(onset - 1 - t))
     return leads
+
+
+def sustained_onsets(health: np.ndarray, k: int = 3) -> list[int]:
+    """Indices t where k non-Degraded windows are followed by k Degraded ones (t = first Degraded window).
+
+    Filters out flicker around the PDR threshold. The k windows after t are used only to define the event being
+    scored; they are never model inputs.
+    """
+    bad = np.asarray(health) == DEGRADED
+    return [t for t in range(k, len(bad) - k + 1) if not bad[t - k:t].any() and bad[t:t + k].all()]
+
+
+def warning_windows(y_pred: np.ndarray, onset: int, health: np.ndarray) -> int:
+    """Length of the unbroken alarm streak on non-Degraded windows that ends right before `onset` (0 = missed)."""
+    t = onset - 1
+    while t >= 0 and y_pred[t] == 1 and health[t] != DEGRADED:
+        t -= 1
+    return int(onset - 1 - t)
+
+
+def usable_margin_s(warn_windows: int, window_s: float = 1.0, scoring_delay_s: float = 0.5) -> float:
+    """Seconds between an alarm being available and the start of the onset window.
+
+    Features of a window exist only when it ends, plus the delay after which packets are scored, so a warning that
+    starts k windows ahead leaves (k - 1) windows minus that delay. One window ahead is no usable warning.
+    """
+    return (warn_windows - 1) * window_s - scoring_delay_s

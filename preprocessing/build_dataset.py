@@ -32,6 +32,7 @@ PERIMETER = 2 * (W_M + H_M)
 
 WARMUP_S = 3          # sidelink bearers start at 2 s; first full window after that
 WINDOW_MS = 1000
+CAND_POOL = 80         # candidate slots in the selection window (T1=2, T2=81); fixed, so no run-wide maximum is needed
 
 FEATURES = [
     "n_senders", "tx_per_sender", "neighbours_mean",            # load / density
@@ -87,14 +88,13 @@ def load_run(run_dir: Path, n_regions: int) -> pd.DataFrame:
     resel = resel.merge(vmap[["node", "imsi"]], on="imsi", how="left").rename(columns={"node": "sender"})
     resel["window"] = resel["time_ms"] // WINDOW_MS
     resel = resel.merge(ue_region, on=["sender", "window"], how="inner")
-    cand_ref = max(resel["cand_after_sensing"].max(), 1)
     dec = resel[resel["event"].isin([0, 1, 2])]
     rg = dec.groupby(["region", "window"])
     out["resel_events"] = rg["event"].apply(lambda e: int(e.isin([1, 2]).sum()))
     out["kept_frac"] = rg["event"].apply(lambda e: float((e == 0).mean()))
     sel = resel[resel["event"].isin([1, 2, 3])].groupby(["region", "window"])["cand_after_sensing"]
-    out["cand_mean"] = sel.mean() / cand_ref
-    out["cand_min"] = sel.min() / cand_ref
+    out["cand_mean"] = sel.mean() / CAND_POOL
+    out["cand_min"] = sel.min() / CAND_POOL
     out["occupancy"] = 1 - out["cand_mean"]
     out = out.reset_index()
     n_ue = ue_region.groupby(["region", "window"]).size().rename("n_ue").reset_index()

@@ -1,18 +1,19 @@
 # B1127 — Review summary for the guide
 
 **Project:** ML Framework for Mitigating Implicit Signaling Collapse in Cellular V2X Networks
-**Status:** Phase 1 (literature + problem definition), week 1–2 · prepared 2026-12-18
+**Status:** Phase 1 (literature + problem definition), week 1–2 · prepared 2026-12-18, §1 updated 2026-12-22 (other sections are the original plan)
 
-## 1. Proposed working definition — *please approve or amend*
+## 1. Working definition — *updated 2026-12-22; please approve or amend*
 
-> **Implicit signaling collapse:** a condition in distributed C-V2X sidelink communication where rising load,
-> resource contention and coordination overhead cause sustained, self-reinforcing deterioration in performance,
-> so that safety messages can no longer be delivered reliably within their latency budget.
+> **Collapse (congestion-induced degradation):** the transition of a region of a distributed C-V2X sidelink network
+> into the Degraded state, driven by rising offered load and contention for sidelink resources, so that safety messages
+> are no longer delivered reliably.
 
-"Implicit" refers to how sidelink Mode 4 / Mode 2 works: there is no central scheduler. Vehicles coordinate by
-announcing their resource reservations and sensing others'. Under high density this breaks down:
-more collisions → more resource reselections → a worse sensing picture → more collisions. We study that loop.
-This is our project-specific definition, not a 3GPP-standard term.
+The first version of this summary assumed a self-reinforcing loop (more collisions → more reselections → worse sensing →
+more collisions). **Our simulations do not show that loop:** delivery falls from 0.88 to 0.21 with load while
+reselections stay at 0.23 per vehicle per second. We therefore measure signaling and do not claim it as the cause.
+Details: `docs/research-spec.md` §1 and `docs/decisions.md` D-005. This is our project-specific definition, not a 3GPP
+term.
 
 ## 2. Research question
 
