@@ -1,0 +1,48 @@
+== horizon=3 runs=ds features=all
+L=5 H=3 rows=5880 runs=30 folds=6 positive=0.499
+model            F1 | onset prec onset rec onset FAR PR-AUC | onsets warned in time med lead FA/min
+persistence   0.824 |        nan     0.000     0.000    nan |    110   0.00    0.00      nan   0.00
+logistic      0.848 |      0.532     0.381     0.093  0.475 |    110   0.28    0.20      2.0   0.47
+xgboost       0.847 |      0.539     0.369     0.087  0.487 |    110   0.26    0.15      2.0   0.65
+== horizon=3 runs=ds features=no_rx
+L=5 H=3 rows=5880 runs=30 folds=6 positive=0.499
+model            F1 | onset prec onset rec onset FAR PR-AUC | onsets warned in time med lead FA/min
+persistence   0.824 |        nan     0.000     0.000    nan |    110   0.00    0.00      nan   0.00
+logistic      0.750 |      0.415     0.255     0.099  0.373 |    110   0.17    0.12      3.0   0.48
+xgboost       0.782 |      0.486     0.302     0.088  0.411 |    110   0.23    0.17      3.0   0.57
+== horizon=3 runs=rp features=all
+L=5 H=3 rows=5880 runs=30 folds=6 positive=0.441
+model            F1 | onset prec onset rec onset FAR PR-AUC | onsets warned in time med lead FA/min
+persistence   0.812 |        nan     0.000     0.000    nan |     88   0.00    0.00      nan   0.00
+logistic      0.856 |      0.567     0.561     0.098  0.598 |     88   0.76    0.58      3.0   0.67
+xgboost       0.865 |      0.587     0.607     0.098  0.640 |     88   0.81    0.64      3.0   0.62
+== horizon=3 runs=rp features=no_rx
+L=5 H=3 rows=5880 runs=30 folds=6 positive=0.441
+model            F1 | onset prec onset rec onset FAR PR-AUC | onsets warned in time med lead FA/min
+persistence   0.812 |        nan     0.000     0.000    nan |     88   0.00    0.00      nan   0.00
+logistic      0.776 |      0.427     0.329     0.101  0.365 |     88   0.45    0.35      3.0   0.51
+xgboost       0.827 |      0.546     0.521     0.099  0.585 |     88   0.80    0.67      3.0   0.45
+== horizon=5 runs=ds features=all
+L=5 H=5 rows=5640 runs=30 folds=6 positive=0.565
+model            F1 | onset prec onset rec onset FAR PR-AUC | onsets warned in time med lead FA/min
+persistence   0.776 |        nan     0.000     0.000    nan |    110   0.00    0.00      nan   0.00
+logistic      0.819 |      0.633     0.331     0.090  0.560 |    110   0.26    0.20      3.0   0.29
+xgboost       0.822 |      0.658     0.312     0.076  0.574 |    110   0.28    0.18      3.0   0.42
+== horizon=5 runs=ds features=no_rx
+L=5 H=5 rows=5640 runs=30 folds=6 positive=0.565
+model            F1 | onset prec onset rec onset FAR PR-AUC | onsets warned in time med lead FA/min
+persistence   0.776 |        nan     0.000     0.000    nan |    110   0.00    0.00      nan   0.00
+logistic      0.729 |      0.544     0.255     0.100  0.481 |    110   0.23    0.19      3.0   0.39
+xgboost       0.754 |      0.610     0.266     0.080  0.517 |    110   0.22    0.16      3.0   0.44
+== horizon=5 runs=rp features=all
+L=5 H=5 rows=5640 runs=30 folds=6 positive=0.506
+model            F1 | onset prec onset rec onset FAR PR-AUC | onsets warned in time med lead FA/min
+persistence   0.757 |        nan     0.000     0.000    nan |     88   0.00    0.00      nan   0.00
+logistic      0.847 |      0.692     0.543     0.095  0.688 |     88   0.80    0.66      3.0   0.56
+xgboost       0.852 |      0.691     0.569     0.100  0.725 |     88   0.83    0.77      4.0   0.58
+== horizon=5 runs=rp features=no_rx
+L=5 H=5 rows=5640 runs=30 folds=6 positive=0.506
+model            F1 | onset prec onset rec onset FAR PR-AUC | onsets warned in time med lead FA/min
+persistence   0.757 |        nan     0.000     0.000    nan |     88   0.00    0.00      nan   0.00
+logistic      0.757 |      0.560     0.328     0.101  0.475 |     88   0.50    0.44      4.0   0.46
+xgboost       0.822 |      0.680     0.527     0.097  0.703 |     88   0.81    0.77      4.0   0.42

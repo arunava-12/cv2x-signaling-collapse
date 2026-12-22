@@ -1,0 +1,6 @@
+rri100_s1 before: 0.972 | overload: 0.033 | after: 0.265 | late: 0.982
+rri100_s2 before: 0.969 | overload: 0.033 | after: 0.278 | late: 0.978
+rri100_s3 before: 0.970 | overload: 0.033 | after: 0.283 | late: 0.985
+rri20_s1 before: 0.893 | overload: 0.583 | after: 0.555 | late: 0.736
+rri20_s2 before: 0.901 | overload: 0.571 | after: 0.508 | late: 0.701
+rri20_s3 before: 0.913 | overload: 0.606 | after: 0.543 | late: 0.728
