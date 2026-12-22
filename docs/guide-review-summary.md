@@ -5,13 +5,13 @@
 
 ## 1. Proposed working definition — *please approve or amend*
 
-> **Implicit signaling collapse:** a condition in distributed C-V2X sidelink communication where rising load,
-> resource contention and coordination overhead cause sustained, self-reinforcing deterioration in performance,
-> so that safety messages can no longer be delivered reliably within their latency budget.
+> **Implicit signaling collapse:** a condition in distributed C-V2X sidelink communication where rising offered load and
+> resource contention degrade delivery so that safety messages can no longer be delivered reliably within their
+> latency budget.
 
 "Implicit" refers to how sidelink Mode 4 / Mode 2 works: there is no central scheduler. Vehicles coordinate by
-announcing their resource reservations and sensing others'. Under high density this breaks down:
-more collisions → more resource reselections → a worse sensing picture → more collisions. We study that loop.
+announcing their resource reservations and sensing others'. Under high load delivery falls.
+Our simulations show no collision → reselection feedback loop (see `decisions.md`), so we do not claim one.
 This is our project-specific definition, not a 3GPP-standard term.
 
 ## 2. Research question

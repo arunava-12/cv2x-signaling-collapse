@@ -46,4 +46,4 @@ def test_load_run_windows_and_pdr(tmp_path):
     assert np.allclose(df["tx_per_sender"], 10)
     # one reselection in window 3, a keep in window 4; sensing value carried forward afterwards
     assert list(df["resel_events"]) == [1, 0, 0, 0]
-    assert np.allclose(df["cand_mean"], 1.0)
+    assert np.allclose(df["cand_mean"], 0.5)

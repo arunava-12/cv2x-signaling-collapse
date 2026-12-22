@@ -58,16 +58,28 @@ def make_windows(df: pd.DataFrame, feature_cols: list[str], lookback: int = 5,
     return X, np.asarray(ys, dtype=int), meta
 
 
-def lead_time(y_pred: np.ndarray, health: np.ndarray) -> list[int]:
-    """Per degradation onset in one run: windows between the first positive
-    prediction in the contiguous alarm streak before onset and the onset itself.
-    Onsets with no preceding alarm count as lead time 0 (missed)."""
+def onsets(health: np.ndarray, min_degraded: int = 1, min_clear: int = 1) -> list[int]:
+    """Indices where a degradation episode starts: at least `min_clear` non-Degraded windows followed by at
+    least `min_degraded` Degraded ones. Values above 1 ignore flicker around the threshold."""
+    deg = np.asarray(health) == DEGRADED
+    return [i for i in range(min_clear, len(deg) - min_degraded + 1)
+            if not deg[i - min_clear:i].any() and deg[i:i + min_degraded].all()]
+
+
+def lead_time(y_pred: np.ndarray, health: np.ndarray, min_degraded: int = 1, min_clear: int = 1) -> list[int]:
+    """Per onset in one run: length (windows) of the unbroken alarm streak on non-Degraded windows that ends
+    just before the onset. 0 = missed."""
     leads = []
-    for onset in np.flatnonzero((health == DEGRADED) & (np.roll(health, 1) != DEGRADED)):
-        if onset == 0:
-            continue
+    for onset in onsets(health, min_degraded, min_clear):
         t = onset - 1
         while t >= 0 and y_pred[t] == 1 and health[t] != DEGRADED:
             t -= 1
         leads.append(int(onset - 1 - t))
     return leads
+
+
+def false_alarm_episodes(y_pred: np.ndarray, health: np.ndarray, horizon: int) -> int:
+    """Unbroken alarm streaks with no Degraded window from their start up to `horizon` windows after their end."""
+    edges = np.diff(np.r_[0, np.asarray(y_pred, int), 0])
+    return sum(not (health[a:b + horizon] == DEGRADED).any()
+               for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)))

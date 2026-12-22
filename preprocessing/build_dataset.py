@@ -32,6 +32,7 @@ PERIMETER = 2 * (W_M + H_M)
 
 WARMUP_S = 3          # sidelink bearers start at 2 s; first full window after that
 WINDOW_MS = 1000
+CAND_POOL = 80        # candidate resources with nothing excluded (10 MHz, RRI 20 ms runs)
 
 FEATURES = [
     "n_senders", "tx_per_sender", "neighbours_mean",            # load / density
@@ -87,7 +88,9 @@ def load_run(run_dir: Path, n_regions: int) -> pd.DataFrame:
     resel = resel.merge(vmap[["node", "imsi"]], on="imsi", how="left").rename(columns={"node": "sender"})
     resel["window"] = resel["time_ms"] // WINDOW_MS
     resel = resel.merge(ue_region, on=["sender", "window"], how="inner")
-    cand_ref = max(resel["cand_after_sensing"].max(), 1)
+    cand_ref = int(meta.get("cand_pool", CAND_POOL))     # fixed, so no look-ahead over the run
+    if resel["cand_after_sensing"].max() > cand_ref:
+        raise ValueError(f"{run_dir}: more candidates than the pool size {cand_ref}; set cand_pool in meta.csv")
     dec = resel[resel["event"].isin([0, 1, 2])]
     rg = dec.groupby(["region", "window"])
     out["resel_events"] = rg["event"].apply(lambda e: int(e.isin([1, 2]).sum()))
@@ -142,6 +145,8 @@ def main() -> None:
     th = yaml.safe_load(open(a.labels))["thresholds"]
     df["health"] = health_label(df, Thresholds(**th))
     df = df.sort_values(["scenario", "client", "window"]).reset_index(drop=True)
+    lat_only = (df["latency_p95_ms"] > th["lat_bad_ms"]) & (df["pdr"] >= th["pdr_bad"])
+    print(f"Degraded because of latency alone: {int(lat_only.sum())} of {int((df['health'] == 2).sum())}")
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(a.out, index=False)
     print(f"{len(dirs)} runs -> {len(df)} rows -> {a.out}")

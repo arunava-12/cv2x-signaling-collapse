@@ -262,3 +262,15 @@ contribution is on onset rows: they catch 32–45 % of upcoming transitions abou
 alarms. Linear and tree models perform the same, so the signal is simple; better gains are more likely from
 features/target design than from model choice. Spec default is H = 3 (`configs/labels.yaml`); H = 5 was run as
 well because it was proposed in discussion — **choice of H to be confirmed with the guide before FL work**.
+
+---
+
+## D-006 — Evaluation protocol (PROPOSED; guide to confirm)
+
+- Onset = at least 3 non-Degraded windows followed by at least 3 Degraded ones.
+- Report persistence alongside every model; lead with onset-row precision / recall / PR-AUC.
+- Lead time: over warned onsets only, with the warned share; "in time" = lead > 1.5 windows (window end + scoring delay).
+- False alarms also as episodes per client-minute. Thresholds chosen on training folds for a fixed false-alarm budget.
+- H = 3 primary, H = 5 sensitivity. Step (`ds`) and ramp (`rp`) runs are reported separately.
+- ETSI CAMs are at most 10 Hz: 50 ms and 20 ms intervals are synthetic stress load.
+- Results in `results/baseline_h*.json` predate this protocol and need regenerating.
