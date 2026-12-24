@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run every job in JOBS_FILE (lines: RUN_ID VEHICLES SCHEDULE PORT SIM_TIME SEED), at most PARALLEL at once,
+# Run every job in JOBS_FILE (lines: RUN_ID VEHICLES SCHEDULE PORT SIM_TIME SEED [CAM_REPHASE|none [RLC_RESYNC_MS]]), at most PARALLEL at once,
 # and only while the estimated peak memory of all running jobs fits under MEM_CAP_MB (default 11000).
 # Finished runs (log contains CAMS-SENT) are skipped, so the queue can be restarted after an interruption.
 # Usage (inside the Ubuntu machine): nohup ./dataset_queue.sh jobs.txt 5 > queue.log 2>&1 &
@@ -8,7 +8,7 @@ export BATCH=${BATCH:-dataset}   # folder under ~/runs; RRISCHED, KEEP and SKIP 
 export MEM_CAP_MB=${MEM_CAP_MB:-11000}
 export LOCKDIR=$HOME/runs/.queue; mkdir -p "$LOCKDIR"; rm -f "$LOCKDIR"/*.mem
 one() {
-  local id=$1 n=$2 sched=$3 port=$4 T=$5 seed=$6 need
+  local id=$1 n=$2 sched=$3 port=$4 T=$5 seed=$6 rephase=${7:-} resync=${8:-0} need
   if grep -q "CAMS-SENT" "$HOME/runs/$BATCH/$id/log.txt" 2>/dev/null; then echo "$(date +%T) skip $id"; return; fi
   need=$(( 750 + 18 * n ))   # memory grows during a run; 500 + 12n was ~1.5x too low (150 vehicles peaked above 3 GB)
   while true; do
@@ -18,7 +18,8 @@ one() {
     flock -u 9; sleep 30
   done
   echo "$(date +%T) start $id (reserved ${need} MB)"
-  SEED=$seed "$HOME/dataset_run.sh" "$id" "$n" "$sched" "$port" "$T"
+  [ "$rephase" = none ] && rephase=
+  CV2X_RLC_RESYNC_MS=$resync CV2X_CAM_REPHASE=${rephase:-${CV2X_CAM_REPHASE:-}} SEED=$seed "$HOME/dataset_run.sh" "$id" "$n" "$sched" "$port" "$T"
   rm -f "$LOCKDIR/$id.mem"
   if grep -q "CAMS-SENT" "$HOME/runs/$BATCH/$id/log.txt"; then echo "$(date +%T) done $id"; else echo "$(date +%T) FAILED $id"; fi
 }

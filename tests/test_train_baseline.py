@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from experiments.centralized_ml.train_baseline import assign_folds, event_scores, threshold_for_far
+from experiments.centralized_ml.train_baseline import assign_folds, event_scores, run_kind, share_ci, threshold_for_far
 from preprocessing.labeling import sustained_onsets, usable_margin_s, warning_windows
 
 
@@ -38,3 +38,16 @@ def test_event_scores_counts_false_episodes_and_misses():
     e = event_scores([(health, pred), (health, np.zeros(13, int))], horizon=3)
     assert e["onsets"] == 2 and e["warned_share"] == 0.5 and e["usable_share"] == 0.5
     assert e["false_episodes_per_min"] == pytest.approx(60 * 1 / 20)
+
+
+def test_sudden_and_gradual_runs_share_folds():
+    runs = pd.Series(["v2_001_n50", "v2_006_n50", "v2_g031_n50", "v2_g036_n50"])
+    assert assign_folds(runs) == {"v2_001_n50": 0, "v2_006_n50": 1, "v2_g031_n50": 0, "v2_g036_n50": 1}
+    assert run_kind("v2_g031_n50") == "gradual" and run_kind("v2_001_n50") == run_kind("ds005_n150") == "sudden"
+
+
+def test_interval_covers_share_and_handles_no_onsets():
+    lo, hi = share_ci({"a": [True, False], "b": [True], "c": [False]})
+    assert lo <= 0.5 <= hi
+    assert share_ci({"a": []}) is None
+    assert event_scores([(np.zeros(5, int), np.zeros(5, int))], horizon=3)["onsets"] == 0

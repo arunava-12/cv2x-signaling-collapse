@@ -10,19 +10,24 @@
    /**
     * \ingroup automotive
     * \brief This class implements the Cooperative Awareness Basic Service
---- a/src/automotive/model/Facilities/caBasicService.cc	2026-12-19 13:36:17.812275732 +0530
-+++ b/src/automotive/model/Facilities/caBasicService.cc	2026-12-19 23:35:26.259584615 +0530
-@@ -19,6 +19,9 @@
+--- a/src/automotive/model/Facilities/caBasicService.cc
++++ b/src/automotive/model/Facilities/caBasicService.cc
+@@ -19,6 +19,14 @@
  */
  
  #include "caBasicService.h"
 +#include <cstdlib>
 +#include <sstream>
 +#include <vector>
++#include <algorithm>
++#include <map>
++#include <random>
++#include <string>
++#include "ns3/rng-seed-manager.h"
  #include "ns3/ItsPduHeader.h"
  #include "ns3/Seq.hpp"
  #include "ns3/Getter.hpp"
-@@ -41,6 +44,38 @@
+@@ -41,6 +49,59 @@
  
  namespace ns3
  {
@@ -58,23 +63,44 @@
 +    return v;
 +  }
 +
++  // Time to the next CAM. Every station follows the schedule at the same instant, so after a slow-down (e.g. 20 -> 100 ms)
++  // plain timers leave all CAMs inside one old interval of each new one. CV2X_CAM_REPHASE changes only the first gap after
++  // a slow-down:  spread = old + U(0, new): phases become even over the new interval
++  //               shuffle = new phase inside the same old-interval band: stays bunched (control for "spread")
++  // Unset = plain timers. Uses its own generator (seeded by RngRun and station), so ns-3 random streams are not touched.
++  static Time Cv2xNextCamGap (const void *station, unsigned long stationId, long interval)
++  {
++    static const std::string mode = getenv ("CV2X_CAM_REPHASE") ? getenv ("CV2X_CAM_REPHASE") : "";
++    static std::map<const void *, long> last;
++    long old = last.count (station) ? last[station] : interval;
++    last[station] = interval;
++    if (mode.empty () || interval <= old) return MilliSeconds (interval);
++    int64_t now = Simulator::Now ().GetMicroSeconds ();
++    std::seed_seq seq {(uint64_t) RngSeedManager::GetRun (), (uint64_t) stationId, (uint64_t) (now / 1000000)};
++    std::mt19937_64 gen (seq);
++    double u = std::uniform_real_distribution<double> (0, 1) (gen);
++    if (mode == "spread") return MicroSeconds (old * 1000 + (int64_t) (u * interval * 1000));
++    if (mode == "shuffle") return MicroSeconds (interval * 1000 - now % (old * 1000) + (int64_t) (u * old * 1000));
++    NS_FATAL_ERROR ("CV2X_CAM_REPHASE must be spread or shuffle, got " << mode);
++  }
++
    NS_LOG_COMPONENT_DEFINE("CABasicService");
  
    CABasicService::~CABasicService() {
-@@ -457,6 +492,12 @@
+@@ -457,6 +518,12 @@
    void
    CABasicService::checkCamConditions()
    {
 +    if (Cv2xFixedCamIntervalMs () > 0)
 +      {
 +        generateAndEncodeCam ();
-+        m_event_camCheckConditions = Simulator::Schedule (MilliSeconds (Cv2xFixedCamIntervalMs ()), &CABasicService::checkCamConditions, this);
++        m_event_camCheckConditions = Simulator::Schedule (Cv2xNextCamGap (this, m_station_id, Cv2xFixedCamIntervalMs ()), &CABasicService::checkCamConditions, this);
 +        return;
 +      }
      int64_t now=computeTimestampUInt64 ()/NANO_TO_MILLI;
      CABasicService_error_t cam_error;
      bool condition_verified=false;
-@@ -1013,6 +1054,7 @@
+@@ -1013,6 +1080,7 @@
      dataRequest.lenght = packet->GetSize ();
      dataRequest.data = packet;
      std::tuple<GNDataConfirm_t, MessageId_t> status = m_btp->sendBTP(dataRequest, 0, MessageId_cam);

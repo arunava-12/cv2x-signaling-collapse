@@ -284,7 +284,7 @@ and selects afresh.
 | **RRI follows CAM interval, seed 1** | 0.965 | 0.617 | **0.977** | **0.967** | – |
 | **RRI follows CAM interval, seed 2** | 0.946 | 0.563 | **0.975** | **0.968** | – |
 
-- **The persistence needs the RRI / CAM mismatch.** With matched periods delivery recovers fully, in both seeds. With the
+- **The persistence needs the RRI / CAM mismatch** (at 100 vehicles; dataset v2 later showed 4 dense matched runs that did not recover either, see the end). With matched periods delivery recovers fully, in both seeds. With the
   fixed period it does not recover within 70 s, and fresh selection alone does not help.
 - Overload itself still degrades delivery to ~0.6 in every variant.
 - **Matching costs delay:** after the overload, p95 latency is ~96 ms against ~40 ms. Under the frozen thresholds 97 % of
@@ -336,7 +336,276 @@ Calibration: 10 light-load runs (CAM 100 ms, matched reservations, 40 s, 50–15
   waits for the next reserved slot, up to one 100 ms period. A delay limit would label that, not congestion.
 - Known effect: abrupt overloads jump from Normal to Degraded, so Warning may be rare outside the gradual runs.
 
-**Dataset v2 is prepared but not started** (waiting for the go-ahead; guide question B1): 60 runs of 60 s in
+**Dataset v2 job list** (run overnight 22–23 Dec, see next section): 60 runs of 60 s in
 `simulation/network/msvan3t/dataset_v2_jobs.txt`, 30 abrupt (`v2_NNN`) and 30 gradual (`v2_gNNN`, 100 → 80 → 60 → 50 → 40 → 30 →
 20 ms, some with a milder peak), new seeds, `RRISCHED=match`. The simulator now accepts every 10 ms reservation period up to
 100 ms; a repeated light-load run gave a byte-identical packet log.
+
+### Dataset v2 and retrained baselines (2026-12-23)
+
+**Provisional: part of the data after overloads is wrong (receive-window fault, last section). Replaced by dataset v3, see the end of this file. Do not quote these model results.**
+
+60 of 60 runs completed, 13,440 region-windows (`data/processed/dataset_v2.csv`, not in git): Normal 69 %, Warning 13 %,
+Degraded 18 %, nearly the same mix in sudden and gradual runs. 152 sustained onsets: 83 sudden-run, 69 gradual-run. The window just
+before the onset was labelled Warning in 64 of 69 gradual and 29 of 83 sudden onsets.
+
+One model trained on both kinds, 6 folds, each holding out one run of each kind per vehicle count. New reference `pdr_rule`: alarm
+when the current PDR is below a limit. All limits set on training runs only, budget 10 % false alarms on not-yet-Degraded windows.
+Usable = warning still leaves time after the feature delay. Brackets: 95 % interval, resampling runs.
+
+| Test runs | Model (H = 3) | Usable warnings | PR-AUC* | FAR* | False episodes / region-min |
+|---|---|---|---|---|---|
+| sudden | PDR rule | 20 % [10, 34] | 0.240 | 0.105 | 1.7 |
+| sudden | logistic | 16 % [6, 26] | 0.229 | 0.099 | 1.5 |
+| sudden | XGBoost | 19 % [9, 30] | 0.273 | 0.098 | 1.8 |
+| gradual | PDR rule | 75 % [64, 86] | 0.567 | 0.096 | 1.7 |
+| gradual | logistic | 86 % [75, 94] | 0.558 | 0.106 | 1.3 |
+| gradual | XGBoost | 94 % [88, 100] | 0.685 | 0.095 | 1.2 |
+
+\* on windows not yet Degraded. H = 5 gives the same picture (`results/baseline_v2_h5.json`). Median usable time over warned gradual
+onsets (H = 3): 3.0 s XGBoost, 1.5 s PDR rule.
+
+Checks on the gradual result:
+- **Trained on sudden runs only, XGBoost gives 39 % [27, 51] on gradual runs, below the PDR rule (75 %).** The gain over the rule
+  appears only when the model has seen ramps of this shape, and all 30 ramps use the same 100 → … → 20 ms order. It may partly be
+  learning our schedule. Do not claim it generalises before testing on differently shaped load.
+- Without load, sensing, reselection-count and latency inputs: 83 % [72, 92].
+- Without PDR, latency and neighbour counts: 83 % [72, 94] on gradual runs at 1.1 false episodes / region-min.
+- Sudden overloads: no model beats the PDR rule. A step in load has no precursor in these inputs.
+- Metrics are not comparable with v1 (different labels, reservations and run mix).
+
+**Problem found: slow recovery in dense runs.** Of 49 runs with at least 10 s after the last overload, 4 stay below PDR 0.80 at the
+end (0.60–0.71): v2_g039 and v2_g059 (125 vehicles), v2_g045 and v2_g060 (150). All had a 20 ms peak and matched reservations; PDR
+kept falling at normal load. `results/dataset_v2_recovery.csv`, script `simulation/network/msvan3t/recovery_check.py`.
+- The CAM schedule switches every vehicle at the same instant, so after 20 ms → 100 ms all messages stay inside one 20 ms part of
+  each 100 ms (checked in 3 runs: busiest 20 ms holds 27–29 % before, 100 % after). This is a simulation artefact.
+- That it causes the slow recovery is **not shown**: other runs bunch just as much and recover. Density and peak also matter.
+- Load increases do not bunch messages, but windows after an overload and second overloads may be affected. 13 of 152 sustained
+  onsets start at normal load.
+- Tested the same day: bunching is not the cause, see the next section.
+
+### Message-phase test: bunching does not cause the slow recovery (2026-12-23)
+
+New option `CV2X_CAM_REPHASE` (`caBasicService.cc`) changes only the first message gap after a slow-down. `spread`: even phases over the
+new interval (the fix). `shuffle`: new phases inside the same 20 ms band (control, still bunched). Unset gives a byte-identical log
+in a short 50-vehicle run. The 4 runs were repeated with the same seeds in both modes (`rephase_jobs.txt`,
+`results/msvan3t_rephase_test.csv`); all 8 are identical to the originals up to the load drop.
+
+PDR in the last 5 scored seconds (before the overload it was 0.92-0.97):
+
+| Run | Original | Spread (fix) | Shuffle (control) |
+|---|---|---|---|
+| g039, 125 vehicles | 0.71 | 0.71 | 0.71 |
+| g059, 125 vehicles | 0.69 | 0.68 | 0.68 |
+| g045, 150 vehicles | 0.68 | 0.69 | 0.69 |
+| g060, 150 vehicles | 0.60 | 0.60 | 0.61 |
+
+- Spreading worked (busiest 5 ms: 1.6-1.9 x an even share instead of 5.7-8.8 x) but changes PDR by a few points for the first
+  seconds at most. **Message bunching is ruled out as the main cause in these runs.**
+- The decline repeats within about 0.03 in all three versions, so it follows something the versions share: vehicle movement, or
+  state left by the overload. Mean neighbour counts before and after are similar, so plain density does not explain it.
+- Not yet separated: overload versus elapsed time. The light-load runs lasted 40 s, and these declines run past that.
+  Tested the same day, see the next section.
+- `spread` is the more realistic setting for future runs.
+
+### No-overload control: the overload triggers the slow recovery (2026-12-23)
+
+**Explained by a simulator fault, see the next section. Not a network effect.**
+
+The same 4 vehicle patterns and seeds, 60 s at a constant 100 ms (`noload_jobs.txt`, `results/msvan3t_noload_control.csv`). All 4
+are identical to the originals until the originals start raising the load.
+
+PDR at 54-59 s:
+
+| Run | Vehicles | No overload | With overload |
+|---|---|---|---|
+| g039 | 125 | 0.97 | 0.71 |
+| g059 | 125 | 0.97 | 0.69 |
+| g045 | 150 | 0.92 | 0.68 |
+| g060 | 150 | 0.94 | 0.60 |
+
+- Without overload no second after 40 s falls below 0.91. Vehicle positions, neighbour counts and offered load at the end are the
+  same in each pair, so **in these runs the earlier overload is what lowers PDR at normal load**, 14-20 s after it ended.
+- With the message-phase test: matched reservations, no bunching, and still no recovery within the simulated time.
+- **Limits.** (1) These 4 runs were chosen because they did not recover; other dense runs with a 20 ms peak did (e.g. g050, g054,
+  g055). (2) How long it lasts is unknown: runs end 14-20 s after the load drop. (3) The mechanism is unknown. It may be real
+  Mode 2 behaviour or state kept by the simulator (sensing history, grants, HARQ), including our run-time reservation change.
+  Do not present it as signaling collapse until (3) is settled.
+- Next: repeat one run (g059) with a longer tail and per-UE MAC logging, and a variant that clears each kind of state after the
+  load drop, to see which one restores PDR.
+
+### Mechanism found: receive-window fault in the simulator (2026-12-23)
+
+**Fault.** ns-3's NR sidelink uses the LTE RLC UM receiver (`lte-rlc-um.cc`): 10-bit sequence numbers and a 512-number window. If a
+receiver misses about 512-1023 PDUs of a sender (10-20 s at 20 ms), that sender's new PDUs look old and are discarded until the
+numbers catch up (up to ~51 s at 100 ms). The radio had received them correctly.
+
+**Test.** `CV2X_RLC_RESYNC_MS=1000` restarts the window after 1 s without any PDU from that sender; `CV2X_RLC_STATS` counts wrong
+rejections. Patch `lte-rlc-um-window.patch`, jobs `rlc_jobs.txt`, results `results/msvan3t_rlc_window_test.csv`. Option off:
+byte-identical log. Option on: same transmissions in all 4 pairs.
+
+| Run | Peak overload, original / fixed | 2-7 s after, original / fixed | 54-59 s, original / fixed |
+|---|---|---|---|
+| g039 (125) | 0.480 / 0.481 | 0.84 / 0.97 | 0.71 / 0.97 |
+| g059 (125) | 0.479 / 0.480 | 0.83 / 0.97 | 0.69 / 0.98 |
+| g045 (150) | 0.364 / 0.365 | 0.80 / 0.94 | 0.68 / 0.94 |
+| g060 (150) | 0.382 / 0.385 | 0.70 / 0.93 | 0.60 / 0.95 |
+
+Without the fix, g059 run for 100 s: wrong rejections are 0 % of received PDUs on the ramp, 0.2 % at the peak, 33 % at 40-80 s and
+0.3 % after 90 s; PDR falls to 0.63 and returns above 0.95 about 45 s after the load drop.
+
+**Conclusions.**
+- The slow recovery is a simulator fault. With matched reservations and the fix, all 4 runs recover within a few seconds.
+- The loss during the overload is not caused by it in these 4 runs (at most 0.003 difference in PDR at the peak). Later found: this
+  holds for first overloads, not for second overloads in the same run (dataset v3 section).
+- A crude position-only estimate matched the loss size in some failing runs but wrongly predicted loss in runs that recovered; which
+  runs are hit is therefore not explained in detail.
+- To confirm: that NR RLC UM (TS 38.322, clause 6.2.2.3) puts no sequence number on unsegmented PDUs, so real radios would not do
+  this. The clause text has not been checked.
+
+**Extent.** A wrong rejection needs a sender that has already sent at least 512 PDUs. By that bound (an upper limit, not a count):
+
+| | Rows possibly affected | Of these, after an overload | Degraded rows after an overload, possibly affected | Sustained onsets possibly affected |
+|---|---|---|---|---|
+| v1 (6,720 rows) | 48 % | 32 % of all rows | 1,031 of 2,490 | 28 of 106 |
+| v2 (13,440 rows) | 47 % | 36 % of all rows | 571 of 2,480 | 37 of 152 |
+
+- The 40 s light-load runs stay below 512 PDUs per sender, so the label limits (0.90 / 0.80) stand.
+- The v1 / reservation-period result (fixed 20 ms period does not recover, matched does) must be repeated with the fix before it is
+  used: long light-load tails after 20 ms phases are exactly where this fault acts.
+- Done next: regenerated as dataset v3 with `CV2X_RLC_RESYNC_MS=1000` and `CV2X_CAM_REPHASE=spread`, see below.
+
+### Dataset v3 and retrained baselines (2026-12-24)
+
+**Current dataset; replaces v2.** Same 60 schedules and seeds as v2, plus the receive-window fix and `spread` message timing
+(`dataset_v3_jobs.txt`). 60 of 60 runs completed, 13,440 rows (`data/processed/dataset_v3.csv`, not in git), 0 wrong rejections in
+about 220 million received PDUs. v1 and v2 files are kept.
+
+**v2 against v3** (both changes together; the earlier tests point to the receive-window fix as the one that restores recovery):
+- 18 of 60 v2 runs had PDR at least 0.05 lower than v3 after an overload, at every vehicle count, not only the 4 dense runs first named.
+- First overloads: PDR within 0.012 in all 60 runs. Second overloads (15 runs): 0.05 higher on average in v3, up to 0.18.
+- Degraded windows at normal load: 573 in v2, 10 in v3. Lowest PDR after an overload in v3: 0.94 (from 2 s after the drop).
+
+| | Normal | Warning | Degraded | Sustained onsets (sudden / gradual) | Onsets at normal load |
+|---|---|---|---|---|---|
+| v2 | 69 % | 13 % | 18 % | 83 / 69 | 13 |
+| v3 | 75 % | 11 % | 14 % | 97 / 61 | 0 |
+
+**Models**, same features, folds, scoring and settings as v2; H = 3, limits set for 10 % false alarms on training runs only:
+
+| Test runs | Model | Usable warnings v2 | Usable warnings v3 | PR-AUC* v3 | FAR* v3 | False episodes / region-min v3 |
+|---|---|---|---|---|---|---|
+| sudden | PDR rule | 20 % | 9 % [3, 20] | 0.178 | 0.111 | 1.8 |
+| sudden | logistic | 16 % | 10 % [4, 20] | 0.180 | 0.108 | 1.4 |
+| sudden | XGBoost | 19 % | 15 % [7, 27] | 0.268 | 0.097 | 1.8 |
+| gradual | PDR rule | 75 % | 80 % [69, 90] | 0.562 | 0.091 | 1.7 |
+| gradual | logistic | 86 % | 90 % [80, 97] | 0.581 | 0.088 | 1.2 |
+| gradual | XGBoost | 94 % | 97 % [92, 100] | 0.696 | 0.100 | 1.5 |
+
+\* on windows not yet Degraded. Brackets: 95 % interval, resampling runs. H = 5 gives the same picture. Median usable time over warned
+gradual onsets (H = 3): 3.0 s XGBoost, 1.5 s PDR rule. The onsets differ between v2 and v3, so small changes are not evidence.
+
+**What it means.**
+- Gradual overloads: the v2 result survives the fix.
+  **It does not hold on other ramp shapes, see the load-shape test result below. Do not quote the 97 % alone.**
+- **It still does not generalise, and looks worse than in v2.** Trained on sudden runs only, XGBoost warns usefully for 21 % [7, 37] of
+  gradual onsets (39 % in v2) and logistic regression for 7 %, against 77 % for the PDR rule in the same setup.
+- The gain over the PDR rule relies on the load and sensing inputs: without them XGBoost gives 87 % [76, 96], overlapping the rule's
+  80 % [69, 90]. Without PDR, latency and neighbour counts it gives 95 % [88, 100]. All 30 ramps have the same 100 -> ... -> 20 ms order,
+  so the model may be recognising our ramp.
+- Sudden overloads: no model gives useful warning; all intervals overlap.
+- Next: gradual runs with differently shaped ramps (other step orders, speeds, peaks, ramps that stop before overload), used for testing
+  only. Then repeat the reservation-period test with the fix.
+
+Files: `results/baseline_v3_{h3,h5,h3_train_sudden,h3_no_load,h3_no_perf}.json`, `results/dataset_v3_recovery.csv`.
+
+### Load-shape test: plan, written before any result (2026-12-24)
+
+**Question.** Does the 97 % on gradual runs hold on ramps the model has not seen? All 30 v3 ramps use the same step order.
+
+**Runs.** 30 runs of 60 s, `simulation/network/msvan3t/shape_jobs.txt` (from `make_shape_jobs.py`), new seeds, same fixes as v3. Six
+shapes, one run per vehicle count: fast, slow, wobble (load falls back between steps), stop (moderate load meant to stay below
+overload), plateau (long holds, late rise), triangle (also falls in steps).
+
+**Scoring, fixed in advance.**
+- Train on all 60 v3 runs; set alarm limits from v3 only; no refitting, tuning or limit changes on the new runs.
+- Same models, features and metrics as v3, H = 3 (main) and H = 5. Compare usable warnings with the PDR rule, with run-resampled
+  intervals, over all shapes together and then per shape (5 runs each, so per-shape numbers are only indicative).
+- The stop runs mainly test false alarms. If some of them do degrade, they stay in and are reported.
+- If XGBoost does not beat the PDR rule here, the v3 advantage is reported as specific to our ramp.
+- Added before any model result was seen: usable warnings of each model minus the PDR rule on the same onsets, with a run-resampled
+  95 % interval (`experiments/centralized_ml/shape_test.py`), and the same scores without the stop runs.
+
+### Load-shape test: result (2026-12-24)
+
+**XGBoost does not beat the PDR rule on new ramp shapes.** By the rule set in advance, its v3 advantage is specific to our ramp.
+
+30 of 30 runs completed, 0 wrong rejections, 6,720 rows (`data/processed/dataset_shapes.csv`, not in git): Normal 73 %, Warning
+14 %, Degraded 13 %. 71 sustained onsets. Trained and limits set on v3 only, scored once.
+
+| H = 3, all shapes | Usable warnings v3 (gradual) | Usable warnings, new shapes | Minus PDR rule | PR-AUC* | FAR* | False episodes / region-min |
+|---|---|---|---|---|---|---|
+| PDR rule | 80 % | 51 % [37, 65] | | 0.385 | 0.128 | 2.0 |
+| logistic | 90 % | 66 % [49, 83] | +15 points [2, 29] | 0.400 | 0.115 | 1.4 |
+| XGBoost | 97 % | 55 % [37, 72] | +4 points [-10, 18] | 0.463 | 0.137 | 1.9 |
+
+\* on windows not yet Degraded. Brackets: 95 % interval, resampling runs. The false-alarm budget was 0.10; all three exceed it here.
+
+| Usable warnings, H = 3 | Onsets | PDR rule | logistic | XGBoost |
+|---|---|---|---|---|
+| slow | 13 | 54 % | 100 % | 100 % |
+| plateau | 13 | 85 % | 85 % | 69 % |
+| triangle | 12 | 67 % | 67 % | 50 % |
+| wobble | 17 | 29 % | 41 % | 47 % |
+| fast | 15 | 27 % | 47 % | 13 % |
+| stop | 1 | 1 of 1 | 1 of 1 | 1 of 1 |
+
+- Per shape there are only 5 runs, so these rows are indicative. Both models do best on the slow ramp, the shape closest to v3 (same
+  order of steps, only finer).
+- Logistic regression is ahead of the rule at H = 3, but at H = 5 the interval touches zero: +13 points [-1, 27]. Weak evidence.
+- One stop run (sh_g401, 50 vehicles) had one onset, 4 Degraded windows. It stays in, as planned. Without stop runs the picture is the same.
+- Limits: one road layout, 30 runs, the same simulator settings. These runs have now been seen, so they are no longer an untouched
+  test set: anything tuned on them needs new runs to confirm it.
+- Next, exploratory: train on v3 plus five shapes, test on the sixth, to see whether varied training ramps help.
+
+Files: `results/shape_test_{h3,h5}.json`, `experiments/centralized_ml/shape_test.py`.
+
+### Varied-training check: plan, written before any result (2026-12-24)
+
+**Question.** Does training on several ramp shapes help on a shape the model has not seen? Exploratory: the shape runs were already
+seen in the load-shape test, so this can suggest, not confirm.
+
+- Six rounds. Each trains on the 60 v3 runs plus five shapes (25 runs) and scores the sixth (5 runs). Results are pooled over rounds.
+- Same models, features, settings and metrics. No tuning. H = 3 is the main result, H = 5 the sensitivity check.
+- Alarm limits come from the training runs of that round only, in 6 folds: fold k holds out v3 repetition k and, for five of the
+  folds, one whole shape. So limits are set on shapes the model did not train on. The PDR rule's limit is set on the same rows.
+- Compared on the same onsets, with run-resampled 95 % intervals: varied training minus v3-only training, and varied training minus
+  the PDR rule. Both the limits and the training data change, so false-alarm rate and PR-AUC (needs no limit) are reported alongside.
+- "Helps" needs the interval against v3-only to lie above zero without a higher false-alarm rate. "Beats the rule" needs the interval
+  against the PDR rule (limit from the same round) to lie above zero. Anything else is reported as not shown.
+- Known confound: 85 training runs instead of 60, so a gain could come from more data as well as more variety.
+
+### Varied-training check: result (2026-12-24)
+
+**Varied training did not help.** XGBoost got no better on unseen shapes and logistic regression did not change.
+
+| 71 onsets | Usable, v3-only training | Usable, varied training | Varied minus v3-only | Varied minus PDR rule | FAR* v3-only -> varied | PR-AUC* v3-only -> varied |
+|---|---|---|---|---|---|---|
+| PDR rule, H = 3 (limit only) | 51 % | 48 % | | | 0.128 -> 0.117 | 0.385 |
+| logistic, H = 3 | 66 % | 66 % | 0 points [-6, 5] | +18 points [7, 31] | 0.115 -> 0.114 | 0.400 -> 0.419 |
+| XGBoost, H = 3 | 55 % | 49 % | -6 points [-18, 3] | +1 point [-14, 18] | 0.137 -> 0.119 | 0.463 -> 0.413 |
+| logistic, H = 5 | 63 % | 63 % | 0 points [-7, 7] | +15 points [4, 27] | 0.107 -> 0.112 | 0.514 -> 0.502 |
+| XGBoost, H = 5 | 59 % | 52 % | -7 points [-18, 2] | +4 points [-12, 21] | 0.160 -> 0.125 | 0.544 -> 0.498 |
+
+\* on windows not yet Degraded. The v3-only columns reproduce the load-shape test.
+
+- XGBoost: part of the drop is fewer alarms (lower FAR), but PR-AUC, which needs no limit, also fell. A drop is not shown either:
+  the intervals include zero.
+- Logistic regression meets the "beats the rule" criterion at both horizons, at about the same false-alarm rate. Its own score did not
+  change; the lead grew because the rule's limit became stricter. These are the same 71 onsets as before, so this is not
+  independent support for the load-shape test and needs new runs to confirm.
+- All methods still exceed the 0.10 false-alarm budget (0.11 to 0.13).
+- Only 5 extra shapes with 5 runs each were added, on one road layout; much more varied data could still behave differently.
+- Consequence: logistic regression is the model to carry forward for now, with the PDR rule as the baseline to beat.
+
+Files: `results/varied_test_{h3,h5}.json`, `experiments/centralized_ml/varied_test.py`.

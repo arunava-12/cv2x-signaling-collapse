@@ -1,0 +1,75 @@
+--- a/src/lte/model/lte-rlc-um.cc
++++ b/src/lte/model/lte-rlc-um.cc
+@@ -26,9 +26,35 @@
+ #include "ns3/lte-rlc-um.h"
+ #include "ns3/lte-rlc-sdu-status-tag.h"
+ #include "ns3/lte-rlc-tag.h"
++#include <cstdlib>
++#include <fstream>
++#include <map>
++#include <unordered_map>
+ 
+ namespace ns3 {
+ 
++// cv2x-signaling-collapse additions (NR sidelink receive path only).
++// The 10-bit sequence number wraps at 1024 and the window treats the 512 numbers behind the newest one as already received.
++// A receiver that missed 512-1023 PDUs of a sender therefore rejects that sender's NEW PDUs until the numbers catch up.
++// CV2X_RLC_STATS=file       per second, over all receivers: PDUs received, new ones rejected by the window, repeats rejected
++// CV2X_RLC_RESYNC_MS=n (>0) start the window afresh, as for a first PDU, when nothing was received from the sender for n ms
++struct Cv2xRlcRx { Time lastRx; Time newestSent; };
++static std::unordered_map<const void *, Cv2xRlcRx> g_cv2xRlcRx;
++struct Cv2xRlcStats
++{
++  struct Row { uint64_t rx = 0, newRejected = 0, repeatRejected = 0, resync = 0; };
++  std::map<int64_t, Row> rows;
++  ~Cv2xRlcStats ()
++  {
++    const char *f = getenv ("CV2X_RLC_STATS");
++    if (!f) return;
++    std::ofstream o (f);
++    o << "second,rx,new_rejected,repeat_rejected,resync\n";
++    for (auto &r : rows) o << r.first << "," << r.second.rx << "," << r.second.newRejected << "," << r.second.repeatRejected << "," << r.second.resync << "\n";
++  }
++};
++static Cv2xRlcStats g_cv2xRlcStats;
++
+ NS_LOG_COMPONENT_DEFINE ("LteRlcUm");
+ 
+ NS_OBJECT_ENSURE_REGISTERED (LteRlcUm);
+@@ -1630,6 +1656,28 @@
+ 
+   NS_ABORT_MSG_IF (rxPduParams.dstL2Id != 0 && m_channelType != LteRlc::STCH,
+                    "The logical channel type should be set to STCH to receive Sidelink pdu");
++
++  // cv2x-signaling-collapse: see top of file
++  static const long resyncMs = getenv ("CV2X_RLC_RESYNC_MS") ? atol (getenv ("CV2X_RLC_RESYNC_MS")) : 0;
++  auto &row = g_cv2xRlcStats.rows[(int64_t) Simulator::Now ().GetSeconds ()];
++  row.rx++;
++  auto known = g_cv2xRlcRx.find (this);
++  bool isNew = known == g_cv2xRlcRx.end () || rlcTag.GetSenderTimestamp () > known->second.newestSent;
++  if (resyncMs > 0 && m_firstPduRxed && known != g_cv2xRlcRx.end ()
++      && Simulator::Now () - known->second.lastRx >= MilliSeconds (resyncMs))
++    {
++      m_reorderingTimer.Cancel ();
++      m_rxBuffer.clear ();
++      m_sdusBuffer.clear ();
++      m_keepS0 = 0;
++      m_reassemblingState = WAITING_S0_FULL;
++      m_vrUx = seqNumber;
++      m_firstPduRxed = false;
++      row.resync++;
++    }
++  auto &rec = g_cv2xRlcRx[this];
++  rec.lastRx = Simulator::Now ();
++  if (isNew) rec.newestSent = rlcTag.GetSenderTimestamp ();
+ 
+   // 7.1 State variables
+   if (this->m_channelType == LteRlc::STCH && this->m_firstPduRxed == false)
+@@ -1655,6 +1703,7 @@
+   )
+     {
+       NS_LOG_LOGIC ("NR SL PDU discarded");
++      if (isNew) row.newRejected++; else row.repeatRejected++;
+       rxPduParams.p = 0;
+       return;
+     }
