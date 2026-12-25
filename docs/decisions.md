@@ -672,3 +672,68 @@ Files: `results/confirm_test_{h3,h5}.json`, `results/confirm_test_{h3,h5}_train_
 with the seed. This settles the open item from the 2026-12-19 sweep ("check `penetrationRate`"). This is the same in v3, the shape runs and the
 confirmation runs, so comparisons between them hold. `n_senders` counts real transmitters, so the model inputs are right. Any text
 that gives a vehicle count must say this. Found while verifying the confirmation runs.
+
+### Federated learning, stage 1: result (2026-12-25)
+
+Plan and rules: `docs/fl-plan.md`. Five clients (traffic levels), logistic regression, trained on 90 runs (v3 + load-shape), scored once
+on the 30 confirmation runs (82 onsets; already used for central models, so not an untouched test set).
+
+- **Better than each client training alone? Not shown.** PR-AUC +0.004 [-0.019, 0.025] at H = 3, +0.017 [-0.013, 0.039] at H = 5.
+- **About as good as central training? Yes**, by the margin set in advance (-0.03): -0.001 [-0.011, 0.011] at H = 3, -0.001
+  [-0.006, 0.005] at H = 5.
+
+| Mean of 5 clients | PR-AUC*, H = 3 | Usable, H = 3 | FAR*, H = 3 | PR-AUC*, H = 5 | Usable, H = 5 | FAR*, H = 5 |
+|---|---|---|---|---|---|---|
+| PDR rule | 0.292 | 28 % | 0.100 | 0.341 | 30 % | 0.107 |
+| local only | 0.378 | 45 % | 0.096 | 0.400 | 48 % | 0.110 |
+| **federated** | 0.382 | 37 % | 0.090 | 0.416 | 52 % | 0.120 |
+| central | 0.383 | 41 % | 0.092 | 0.417 | 48 % | 0.101 |
+| central XGBoost (reference) | 0.373 | 43 % | 0.088 | 0.429 | 48 % | 0.095 |
+
+\* on windows not yet Degraded. PR-AUC is averaged over clients; usable warnings and FAR are over all clients together.
+
+- **Read the "as good as central" result with care:** at H = 3 local-only training passes the same margin (-0.005 [-0.029, 0.019]). With
+  18 runs each, every client already has enough data for this simple model, so there is little for sharing to add.
+- **Usable warnings point both ways:** federated minus local is -9 points [-16, -1] at H = 3 and +5 points [-2, 13] at H = 5. At H = 3
+  federated training gave fewer usable warnings than training alone, with slightly fewer false alarms.
+- Federated minus PDR rule: PR-AUC +0.090 [0.040, 0.146] at H = 3 and +0.075 [0.027, 0.129] at H = 5.
+- **Newcomer test** (a client that took no part in training), mean PR-AUC: shared model 0.369, the other clients' local models 0.306,
+  its own local model 0.378 (H = 3); 0.412, 0.345 and 0.400 (H = 5). The shared model beat the average borrowed model for all five clients at
+  both horizons. No interval was planned, so this is indicative: sharing looks most useful for an RSU without data of its own.
+- Per client the picture is mixed: at H = 3 the quietest client (50 vehicles, 6 onsets) did better alone (0.244 against 0.199), the busiest
+  did better with sharing (0.417 against 0.371).
+- Easy case (four road sections as clients), H = 3: federated minus local +0.006 [-0.022, 0.027], minus central -0.002 [-0.012, 0.007].
+- **Data sent per client:** 73 rounds, 18 kB up (and about as much down), against 194 kB for its raw table, about 11 times less.
+- Settings from the training runs: step size 0.3, 1 local pass, 73 rounds (H = 3) and 77 (H = 5). The step size is the largest one
+  offered, so a larger one might need fewer rounds. Seeds 0 to 4 give PR-AUC 0.377 to 0.385 at H = 3.
+- Limits: one road layout, one program on one computer, simple model, test runs seen before.
+
+Files: `experiments/periodic_fl/fedavg.py`, `results/fl_{h3,h5,road_h3}.json`, `results/fl_settings_{h3,h5,road_h3}.json`.
+
+### Federated learning, stage 2 (event-triggered): result (2026-12-25)
+
+Rules: `docs/fl-plan.md`, sections 6 and 11. Same data, clients and settings as stage 1; only the sending rule differs. Scored once.
+
+**Not a success by the rules set in advance.** At H = 3 (the main case) it saved almost no uploads. At H = 5 it saved 41 % with no
+measurable loss, but simply stopping normal FedAvg earlier did just as well, so the trigger itself is not shown to help.
+
+| | Trigger T | Uploads | Saved | PR-AUC | Minus normal FedAvg | Minus same-uploads control |
+|---|---|---|---|---|---|---|
+| H = 3 normal FedAvg | | 365 | | 0.382 | | |
+| H = 3 event-triggered | 0.02 | 363 | **0.5 %** (needed 30 %) | 0.382 | -0.000 [-0.002, 0.000] | -0.000 [-0.002, 0.000] |
+| H = 5 normal FedAvg | | 385 | | 0.416 | | |
+| H = 5 event-triggered | 0.05 | 227 | 41 % | 0.418 | +0.002 [-0.006, 0.006] | -0.001 [-0.008, 0.004] |
+| H = 5 normal FedAvg, 46 rounds (control) | | 230 | 40 % | 0.419 | +0.003 [-0.007, 0.011] | |
+
+- **Near miss in choosing T:** at H = 3, T = 0.05 would have cut uploads by about half in cross-validation, but its score there missed the
+  cut-off by 0.00001 (0.40089 against 0.40090). The rule was kept; T = 0.05 was not scored on the test runs.
+- At H = 5 usable warnings and false alarms were 52 % and 0.123, against 52 % and 0.120 for normal FedAvg. The control gave 45 %
+  and 0.095; the difference in usable warnings, +7 points [-2, 18], is not shown.
+- Larger triggers save far more in cross-validation (T = 0.1: 86 % at H = 3, 42 % at H = 5) but lose about 0.007 to 0.013 PR-AUC there.
+- Clients take one pass of small random batches with a large step, so their weights keep moving a little every round; a small trigger
+  therefore rarely stops them.
+- The training runs never change here, so there is no real "event". A trigger may be worth more when traffic changes over time and
+  clients keep learning; this setup cannot test that.
+- Messages are small in any case: about 18 kB per client for the whole training.
+
+Files: `experiments/event_triggered_fl/event_fedavg.py`, `results/fl_event_{h3,h5}.json`, `results/fl_event_settings_{h3,h5}.json`.
