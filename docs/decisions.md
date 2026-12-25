@@ -737,3 +737,82 @@ measurable loss, but simply stopping normal FedAvg earlier did just as well, so 
 - Messages are small in any case: about 18 kB per client for the whole training.
 
 Files: `experiments/event_triggered_fl/event_fedavg.py`, `results/fl_event_{h3,h5}.json`, `results/fl_event_settings_{h3,h5}.json`.
+
+### Mitigation pilot: result (2026-12-25)
+
+Plan and rule: `docs/mitigation-plan.md`, sections 6 and 11. 8 of 8 runs completed; settings, groups (same radios and groups within each
+pair), sending rates and completeness checked; 0 wrong rejections. Scored once.
+
+**Passed: sending less can prevent breakdowns here.** Always slow cut breakdown time by 61 % (needed 30 %), and blackouts fell by 2.9
+percentage points (allowed: a rise of at most 0.5).
+
+| Vehicles | Degraded section-seconds (of 216): no action, always slow | Mean PDR | Blackout share |
+|---|---|---|---|
+| 75 | 45, 0 | 0.85, 0.96 | 4.0 %, 1.0 % |
+| 100 | 73, 19 | 0.82, 0.92 | 6.7 %, 2.7 % |
+| 125 | 76, 37 | 0.82, 0.90 | 6.1 %, 4.0 % |
+| 150 | 107, 60 | 0.80, 0.87 | 6.9 %, 4.0 % |
+| All | 301, 116 | | 6.4 %, 3.5 % |
+
+**But in this setup always slow is better on every measure, so an early warning has nothing left to add.** It has fewer breakdowns, fewer
+blackouts and, on average, fresher information about controlled vehicles in all four pairs (for example 157 ms against 191 ms at 100 vehicles).
+Always slow never needs a warning; the best a model could do is to come close to it. The final test as planned would most likely only show that.
+
+- **Why:** the steady rates are too fast for a calm road. Before the surge, 3 to 6 % of the links to controlled vehicles are already in
+  blackout without action, against 1 to 4 % when always slow, and at 150 vehicles 10 of 28 section-seconds are already Degraded.
+- **Fast sending does have a benefit, but it is hidden.** For receivers without any blackout in that second, information was fresher
+  with fast sending, for example 37 ms against 68 ms at 75 vehicles before the surge. The long gaps outweigh this in the average.
+- **Limit of the action:** at the surge peak, always slow leaves 0 of 56 (75 vehicles), 19 (100), 35 (125) and 52 (150) section-seconds
+  Degraded. At 150 vehicles slowing down hardly helps during the peak itself.
+- The expected delivery values in section 11 were a few points too high (for example 0.73 and 0.82 at 100 vehicles against 0.77 and 0.87).
+- Four pairs, one surge shape, one road layout: a check of size, not a statistical test. The phase and freshness breakdowns were made after
+  seeing the result and are descriptive.
+- **PROPOSED before step 2:** change the design so that fast sending is really worth having in calm traffic (lighter calm load), and count
+  its benefit (share of links with information newer than a fixed age). Then always slow has a price, and a warning can be worth
+  something. Write the change into the plan and repeat the 8-run pilot before any training runs.
+
+Files: `mitigation/pilot_check.py`, `results/mitigation_pilot.json`, `simulation/network/msvan3t/mitigation_{run,queue}.sh`,
+`mitigation_pilot_jobs.txt`, `patches/mitigation-groups-and-gaps.patch`.
+
+### Second mitigation pilot: passed, but only in a narrow spot (2026-12-25)
+
+Rules, calibration and the short tests: `docs/mitigation-plan.md`, section 12. The four-level pilot proposed above was replaced after the calibration
+showed that only 75 vehicles could meet both conditions. Final pilot: 75 vehicles, 4 seeds, controlled radios every 60 ms against always 100 ms, surge
+of the other radios to 20 ms. 8 of 8 runs valid (settings, groups, rates, 0 wrong rejections). Scored once.
+
+| Condition | Result | Limit | Met |
+|---|---|---|---|
+| Breakdown time, always slow against no action | 6 s against 19 s (68 % less) | at least 30 % less | yes |
+| Blackout share over the run | 0.7 points lower | at most 0.5 higher | yes |
+| Calm traffic: information at most 100 ms old, 60 ms against 100 ms | 18.8 points more | at least 5 more | yes |
+| Calm traffic: blackout share, 60 ms against 100 ms | 0.39 points more | at most 0.5 more | yes, just |
+
+**Both conditions hold, so there is a place where a well-timed warning could beat always slow. It is small:**
+
+- **Few breakdowns:** 19 of 864 section-seconds, and only 2 sustained ones (3 Degraded seconds in a row after 3 without) in 4 runs. The planned test
+  of 20 scenarios would give about 10. The confirmation test had 82 and still left an interval of about 24 points. Reaching a similar number would
+  take roughly 160 scenarios x 5 setups = 800 runs, on the order of 40 hours or more.
+- **One traffic level:** at 50 vehicles there is hardly anything to prevent; from 100 vehicles up, the calibration and the first pilot suggest that
+  sending every 100 ms all the time is the better choice anyway. The calibration had one short run per level.
+- **It depends on the freshness limit:** with 200 ms instead of 100 ms, always slow is also fresher in calm traffic, and no trade-off is left.
+- The rate (60 ms) and the traffic level were chosen from calibration runs because they looked best, so this is the most favourable case, not a typical one.
+- My expectation that this surge causes no breakdown was wrong (8 % at the peak).
+
+**PROPOSED:** do not run steps 2 to 4 as planned. Report the result as a map of where a warning can matter: too little traffic, nothing to prevent; too
+much, always slow wins; in between, a narrow range. That statement holds for this road layout, simulator setup, surge type and action only.
+
+Files: `mitigation/{calm_check,surge_check,pilot2_check}.py`, `results/mitigation_{calm,surge75,pilot2}.json`, `patches/mitigation-freshness.patch`,
+`mitigation_{calib,calm,surge75,surge75_slow}_jobs.txt`.
+
+### Mitigation closed for now; options kept open (DECIDED 2026-12-25)
+
+The team chose to stop the mitigation part at the finding above and to bring the guide's report up to date first (option A). Steps 2 to 4 of
+`docs/mitigation-plan.md` are not run. Kept for later, times are rough guesses because nothing is designed yet:
+
+| Option | What | When it makes sense | Rough size |
+|---|---|---|---|
+| B | A different action, e.g. lower transmit power or smaller messages | If the guide wants a stronger mitigation part | About half a day for build and pilot |
+| C | The big test at 75 vehicles, predicting against reacting | Only if the guide asks for it | 40+ hours of runs plus the live control |
+| D | A second road layout, to see whether the main findings hold | Strengthens every result; before a paper | About a day, some 30 runs |
+
+Suggested order after the report: a proper literature search, then D, then B if wanted. Report: `docs/reports/progress-report-2026-12-25.pdf`.

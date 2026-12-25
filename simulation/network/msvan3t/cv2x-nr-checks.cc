@@ -1,3 +1,5 @@
+#include <map>
+#include <random>
 #include <ctime>
 #include <set>
 #include <fstream>
@@ -75,8 +77,30 @@ static void SetUeRri (uint32_t nodeId, uint32_t ms)
                "/DeviceList/*/$ns3::NrUeNetDevice/ComponentCarrierMapUe/*/NrUeMac/ReservationPeriod",
                TimeValue (MilliSeconds (ms)));
 }
+// Mitigation study: radios are split into group 0 (controlled) and group 1 (outside our control). Without --cam-schedule-b all are group 0.
+static std::map<uint32_t, int> g_nodeGroup;
+static void SetUeRriIfGroup (uint32_t nodeId, uint32_t ms, int group)
+{
+  auto it = g_nodeGroup.find (nodeId);
+  if (it != g_nodeGroup.end () && it->second == group) SetUeRri (nodeId, ms);
+}
+// Exactly 3 of every 10 radios (in order of creation) belong to group 1; which ones depends on RngRun only.
+static int NextGroup ()
+{
+  static std::mt19937_64 gen (7919 * (uint64_t) RngSeedManager::GetRun () + 17);
+  static std::vector<int> block;
+  if (block.empty ())
+    {
+      block = {1, 1, 1, 0, 0, 0, 0, 0, 0, 0};
+      for (size_t i = block.size () - 1; i > 0; --i) std::swap (block[i], block[gen () % (i + 1)]);
+    }
+  int g = block.back ();
+  block.pop_back ();
+  return g;
+}
 // Schedule "t0:ms,t1:ms,..."; each UE switches at t + U(0,1) s so that they do not all reselect at once.
-static void ScheduleRri (const std::string &sched, const NodeContainer &ues)
+// group >= 0: only the radios of that group follow it.
+static void ScheduleRri (const std::string &sched, const NodeContainer &ues, int group = -1)
 {
   Ptr<UniformRandomVariable> u = CreateObject<UniformRandomVariable> ();
   std::stringstream ss (sched);
@@ -88,7 +112,8 @@ static void ScheduleRri (const std::string &sched, const NodeContainer &ues)
       uint32_t ms = std::stoul (item.substr (c + 1));
       for (uint32_t i = 0; i < ues.GetN (); ++i)
         {
-          Simulator::Schedule (Seconds (t + u->GetValue (0, 1)), &SetUeRri, ues.Get (i)->GetId (), ms);
+          if (group < 0) Simulator::Schedule (Seconds (t + u->GetValue (0, 1)), &SetUeRri, ues.Get (i)->GetId (), ms);
+          else Simulator::Schedule (Seconds (t + u->GetValue (0, 1)), &SetUeRriIfGroup, ues.Get (i)->GetId (), ms, group);
         }
     }
 }
@@ -153,11 +178,13 @@ static void GenerateTraffic_interfering (Ptr<Socket> socket, uint32_t pktSize,
 
 static uint32_t g_camIntervalMs = 0;
 static std::string g_camSchedule = "";
+static std::string g_camScheduleB = "";
+static std::string g_gapLog = "";
 static std::string g_pktLog = "";
 static std::string g_vehMapPath = "";
 static double g_prrTimeout = 3.0;
 static std::ofstream g_vehMap;
-namespace ns3 { uint64_t Cv2xCamSentCount (); }
+namespace ns3 { uint64_t Cv2xCamSentCount (); void Cv2xSetGroup (uint64_t stationId, int group); }
 
 int
 main (int argc, char *argv[])
@@ -330,6 +357,10 @@ main (int argc, char *argv[])
   cmd.AddValue ("cam-schedule", "Time-varying CAM interval 't0:ms,t1:ms,...' (seconds:ms)", g_camSchedule);
   std::string rriSchedule = "";
   cmd.AddValue ("rri-schedule", "Run-time reservation period t0:ms,t1:ms,... (forces fresh selection at each step)", rriSchedule);
+  std::string rriScheduleB = "";
+  cmd.AddValue ("cam-schedule-b", "CAM schedule of the radios outside our control (3 of every 10); empty = one group", g_camScheduleB);
+  cmd.AddValue ("rri-schedule-b", "Reservation-period schedule of the radios outside our control", rriScheduleB);
+  cmd.AddValue ("gap-log", "Per-receiver, per-second log of message gaps and age between radios in range (CSV)", g_gapLog);
   cmd.AddValue ("pkt-log", "Per-packet delivery log (CSV)", g_pktLog);
   cmd.AddValue ("veh-map", "SUMO vehicle id -> ns-3 node -> IMSI map (CSV)", g_vehMapPath);
   cmd.AddValue ("prr-timeout", "Seconds after sending at which a packet is scored", g_prrTimeout);
@@ -338,6 +369,8 @@ main (int argc, char *argv[])
   cmd.Parse (argc, argv);
   if (g_camIntervalMs > 0) setenv ("CV2X_CAM_INTERVAL_MS", std::to_string (g_camIntervalMs).c_str (), 1);
   if (g_camSchedule != "") setenv ("CV2X_CAM_SCHEDULE", g_camSchedule.c_str (), 1);
+  if (g_camScheduleB != "") setenv ("CV2X_CAM_SCHEDULE_B", g_camScheduleB.c_str (), 1);
+  if (g_gapLog != "") setenv ("CV2X_GAP_LOG", g_gapLog.c_str (), 1);
   if (g_pktLog != "") setenv ("CV2X_PKT_LOG", g_pktLog.c_str (), 1);
   if (g_vehMapPath != "") { g_vehMap.open (g_vehMapPath); g_vehMap << "vehicle,node,imsi\n"; }
   Config::SetDefault ("ns3::NrUeMac::SkipIdleResourceSelection", BooleanValue (skipIdle));
@@ -806,6 +839,13 @@ main (int argc, char *argv[])
 
       Ptr<Node> includedNode = allSlUesContainer.Get(nodeCounter);
       ++nodeCounter; // increment counter for next node
+      if (g_camScheduleB != "")
+        {
+          int group = NextGroup ();
+          g_nodeGroup[includedNode->GetId ()] = group;
+          Cv2xSetGroup (std::stoull (vehicleID.substr (3)), group);
+          std::cout << "GROUP," << vehicleID << "," << group << std::endl;
+        }
       if (g_vehMap.is_open ())
         {
           for (uint32_t d = 0; d < includedNode->GetNDevices (); ++d)
@@ -860,7 +900,8 @@ main (int argc, char *argv[])
     {
       Simulator::Schedule (Seconds (changeAt), &ChangeTxPower, txPowerChange);
     }
-  if (rriSchedule != "") ScheduleRri (rriSchedule, allSlUesContainer);
+  if (rriSchedule != "") ScheduleRri (rriSchedule, allSlUesContainer, g_camScheduleB != "" ? 0 : -1);
+  if (rriScheduleB != "") ScheduleRri (rriScheduleB, allSlUesContainer, 1);
   Simulator::Schedule (Seconds (1), &Progress);
   Simulator::Stop (Seconds(simTime));
 

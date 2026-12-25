@@ -1,0 +1,140 @@
+--- a/Facilities/caBasicService.cc
++++ b/Facilities/caBasicService.cc
+@@ -53,8 +53,33 @@
+   static uint64_t g_cv2xCamSent = 0;
+   uint64_t Cv2xCamSentCount () { return g_cv2xCamSent; }
+   // CV2X_CAM_INTERVAL_MS>0: send CAMs strictly periodically at that interval (replaces ETSI dynamic triggering)
+-  static long Cv2xFixedCamIntervalMs ()
++  static std::map<uint64_t, int> g_cv2xGroup;   // mitigation study: 1 = outside our control, else controlled
++  void Cv2xSetGroup (uint64_t stationId, int group) { g_cv2xGroup[stationId] = group; }
++  int Cv2xGroup (uint64_t stationId) { auto it = g_cv2xGroup.find (stationId); return it == g_cv2xGroup.end () ? 0 : it->second; }
++  // CV2X_CAM_SCHEDULE_B: schedule followed by group 1 only
++  static long Cv2xGroupBIntervalMs ()
+   {
++    static std::vector<std::pair<double, long>> sched;
++    static bool init = false;
++    if (!init)
++      {
++        init = true;
++        std::stringstream ss (getenv ("CV2X_CAM_SCHEDULE_B") ? getenv ("CV2X_CAM_SCHEDULE_B") : "");
++        std::string item;
++        while (std::getline (ss, item, ','))
++          {
++            auto c = item.find (':');
++            if (c != std::string::npos) sched.emplace_back (atof (item.substr (0, c).c_str ()), atol (item.substr (c + 1).c_str ()));
++          }
++      }
++    if (sched.empty ()) return 0;
++    long v = sched.front ().second;
++    for (auto &p : sched) if (Simulator::Now ().GetSeconds () >= p.first) v = p.second;
++    return v;
++  }
++  static long Cv2xFixedCamIntervalMs (uint64_t stationId)
++  {
++    if (Cv2xGroup (stationId) == 1) return Cv2xGroupBIntervalMs ();
+     // CV2X_CAM_SCHEDULE="t0:iv0,t1:iv1,..." (seconds:ms, ascending) takes precedence over CV2X_CAM_INTERVAL_MS
+     static std::vector<std::pair<double, long>> sched;
+     static bool init = false;
+@@ -518,10 +543,10 @@
+   void
+   CABasicService::checkCamConditions()
+   {
+-    if (Cv2xFixedCamIntervalMs () > 0)
++    if (Cv2xFixedCamIntervalMs (m_station_id) > 0)
+       {
+         generateAndEncodeCam ();
+-        m_event_camCheckConditions = Simulator::Schedule (Cv2xNextCamGap (this, m_station_id, Cv2xFixedCamIntervalMs ()), &CABasicService::checkCamConditions, this);
++        m_event_camCheckConditions = Simulator::Schedule (Cv2xNextCamGap (this, m_station_id, Cv2xFixedCamIntervalMs (m_station_id)), &CABasicService::checkCamConditions, this);
+         return;
+       }
+     int64_t now=computeTimestampUInt64 ()/NANO_TO_MILLI;
+--- a/Measurements/MetricSupervisor.cc
++++ b/Measurements/MetricSupervisor.cc
+@@ -58,6 +58,66 @@
+     }
+   return f;
+ }
++// ---- cv2x-signaling-collapse: message gaps between radios in range (CV2X_GAP_LOG=path). Only reads and counts. ----
++int Cv2xGroup (uint64_t stationId);   // caBasicService.cc
++struct Cv2xLink { double since = -1, seen = -1, heard = -1, sent = -1; };   // in range since, last tick in range, last reception, its sending time
++static std::map<std::pair<uint64_t, uint64_t>, Cv2xLink> g_cv2xLink;    // (receiver, sender)
++static Ptr<TraciClient> g_cv2xTraci;
++static const double CV2X_GAP_TICK = 0.1, CV2X_GAP_RANGE = 150.0, CV2X_GAP_LIMIT = 0.5;
++static void Cv2xGapTick ()
++{
++  struct Sum { double lat = 0, lon = 0; long pairs[2] = {0, 0}, black[2] = {0, 0}; double age[2] = {0, 0}; };
++  static std::map<uint64_t, Sum> sums;
++  static std::ofstream f;
++  static int ticks = 0;
++  if (!f.is_open ())
++    {
++      f.open (getenv ("CV2X_GAP_LOG"));
++      f << "second,receiver,lat,lon,pairs_ctrl,blackout_ctrl,age_sum_ctrl_s,pairs_other,blackout_other,age_sum_other_s\n";
++    }
++  double now = Simulator::Now ().GetSeconds ();
++  std::vector<std::pair<uint64_t, libsumo::TraCIPosition>> pos;
++  for (auto &n : g_cv2xTraci->get_NodeMap ())
++    {
++      auto p = g_cv2xTraci->TraCIAPI::vehicle.getPosition (n.first);
++      pos.emplace_back (std::stoull (n.first.substr (3)), g_cv2xTraci->TraCIAPI::simulation.convertXYtoLonLat (p.x, p.y));
++    }
++  for (auto &r : pos)
++    {
++      Sum &s = sums[r.first];
++      s.lat = r.second.y; s.lon = r.second.x;
++      for (auto &t : pos)
++        {
++          if (r.first == t.first || MetricSupervisor_haversineDist (r.second.y, r.second.x, t.second.y, t.second.x) > CV2X_GAP_RANGE) continue;
++          Cv2xLink &l = g_cv2xLink[{r.first, t.first}];
++          if (l.seen < now - 1.5 * CV2X_GAP_TICK) l.since = now;
++          l.seen = now;
++          int g = Cv2xGroup (t.first) == 1;
++          s.pairs[g]++;
++          s.black[g] += now - std::max (l.since, l.heard) > CV2X_GAP_LIMIT;
++          s.age[g] += now - std::max (l.since, l.sent);
++        }
++    }
++  if (++ticks % 10 == 0)
++    {
++      int second = (int) (now - 0.5 * CV2X_GAP_TICK);
++      for (auto &x : sums)
++        f << second << "," << x.first << "," << std::setprecision (9) << x.second.lat << "," << x.second.lon << std::setprecision (6) << ","
++          << x.second.pairs[0] << "," << x.second.black[0] << "," << x.second.age[0] << "," << x.second.pairs[1] << "," << x.second.black[1] << "," << x.second.age[1] << "\n";
++      f.flush ();
++      sums.clear ();
++    }
++  Simulator::Schedule (Seconds (CV2X_GAP_TICK), &Cv2xGapTick);
++}
++static void Cv2xGapStart (Ptr<TraciClient> traci)
++{
++  static bool init = false;
++  if (init) return;
++  init = true;
++  if (!getenv ("CV2X_GAP_LOG")) return;
++  g_cv2xTraci = traci;   // ticks at 3.1, 3.2, ... s: the first full second after the sidelink starts at 2 s
++  Simulator::Schedule (Seconds (3.0 + CV2X_GAP_TICK) - Simulator::Now (), &Cv2xGapTick);
++}
+ // ------------------------------------------------------------------------------------------
+ 
+ NS_LOG_COMPONENT_DEFINE("MetricSupervisor");
+@@ -238,6 +298,7 @@
+       NS_FATAL_ERROR("Fatal error: mobility client not set in PRR Supervisor.");
+     }
+ 
++  Cv2xGapStart (m_traci_ptr);
+   computePRR_id = Simulator::Schedule(MilliSeconds (m_pprcomp_timeout*1000.0), &MetricSupervisor::computePRR, this, buf);
+   eventList.push_back (computePRR_id);
+ 
+@@ -300,6 +361,12 @@
+   messageType_e messagetype = m_messagetype_map[buf];
+   StationType_t station_type = m_stationtype_map[buf];
+   uint64_t senderID = m_id_map[buf];
++  if (g_cv2xTraci != nullptr && m_latency_map.count (buf) > 0)
++    {
++      Cv2xLink &l = g_cv2xLink[{nodeID, senderID}];
++      l.heard = Simulator::Now ().GetSeconds ();
++      l.sent = std::max (l.sent, m_latency_map[buf] / 1e9);
++    }
+ 
+   // Compute latency in ms
+   if(m_latency_map.count(buf)>0)

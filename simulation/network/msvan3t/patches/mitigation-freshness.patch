@@ -1,0 +1,45 @@
+--- a/Measurements/MetricSupervisor.cc
++++ b/Measurements/MetricSupervisor.cc
+@@ -64,16 +64,18 @@
+ static std::map<std::pair<uint64_t, uint64_t>, Cv2xLink> g_cv2xLink;    // (receiver, sender)
+ static Ptr<TraciClient> g_cv2xTraci;
+ static const double CV2X_GAP_TICK = 0.1, CV2X_GAP_RANGE = 150.0, CV2X_GAP_LIMIT = 0.5;
++static const double CV2X_FRESH[3] = {0.05, 0.1, 0.2};   // pairs whose newest information is at most this old
+ static void Cv2xGapTick ()
+ {
+-  struct Sum { double lat = 0, lon = 0; long pairs[2] = {0, 0}, black[2] = {0, 0}; double age[2] = {0, 0}; };
++  struct Sum { double lat = 0, lon = 0; long pairs[2] = {0, 0}, black[2] = {0, 0}; double age[2] = {0, 0}; long fresh[2][3] = {{0, 0, 0}, {0, 0, 0}}; };
+   static std::map<uint64_t, Sum> sums;
+   static std::ofstream f;
+   static int ticks = 0;
+   if (!f.is_open ())
+     {
+       f.open (getenv ("CV2X_GAP_LOG"));
+-      f << "second,receiver,lat,lon,pairs_ctrl,blackout_ctrl,age_sum_ctrl_s,pairs_other,blackout_other,age_sum_other_s\n";
++      f << "second,receiver,lat,lon,pairs_ctrl,blackout_ctrl,age_sum_ctrl_s,pairs_other,blackout_other,age_sum_other_s,"
++        << "fresh50_ctrl,fresh100_ctrl,fresh200_ctrl,fresh50_other,fresh100_other,fresh200_other\n";
+     }
+   double now = Simulator::Now ().GetSeconds ();
+   std::vector<std::pair<uint64_t, libsumo::TraCIPosition>> pos;
+@@ -96,14 +98,19 @@
+           s.pairs[g]++;
+           s.black[g] += now - std::max (l.since, l.heard) > CV2X_GAP_LIMIT;
+           s.age[g] += now - std::max (l.since, l.sent);
++          for (int k = 0; k < 3; k++) s.fresh[g][k] += l.sent >= 0 && now - l.sent <= CV2X_FRESH[k];
+         }
+     }
+   if (++ticks % 10 == 0)
+     {
+       int second = (int) (now - 0.5 * CV2X_GAP_TICK);
+       for (auto &x : sums)
+-        f << second << "," << x.first << "," << std::setprecision (9) << x.second.lat << "," << x.second.lon << std::setprecision (6) << ","
+-          << x.second.pairs[0] << "," << x.second.black[0] << "," << x.second.age[0] << "," << x.second.pairs[1] << "," << x.second.black[1] << "," << x.second.age[1] << "\n";
++        {
++          f << second << "," << x.first << "," << std::setprecision (9) << x.second.lat << "," << x.second.lon << std::setprecision (6) << ","
++            << x.second.pairs[0] << "," << x.second.black[0] << "," << x.second.age[0] << "," << x.second.pairs[1] << "," << x.second.black[1] << "," << x.second.age[1];
++          for (int g = 0; g < 2; g++) for (int k = 0; k < 3; k++) f << "," << x.second.fresh[g][k];
++          f << "\n";
++        }
+       f.flush ();
+       sums.clear ();
+     }

@@ -1,0 +1,136 @@
+{
+  "runs": [
+    {
+      "interval": 100,
+      "seed": 595,
+      "pdr": 0.9808136846971799,
+      "pairs": 146906,
+      "fresh": 78347,
+      "blackout": 1863,
+      "fresh_share": 0.5333138197214545,
+      "blackout_share": 0.012681578696581488
+    },
+    {
+      "interval": 100,
+      "seed": 596,
+      "pdr": 0.992430602928058,
+      "pairs": 152620,
+      "fresh": 86463,
+      "blackout": 643,
+      "fresh_share": 0.5665247018739352,
+      "blackout_share": 0.004213078233521164
+    },
+    {
+      "interval": 100,
+      "seed": 597,
+      "pdr": 0.9842138032148141,
+      "pairs": 149330,
+      "fresh": 69062,
+      "blackout": 1536,
+      "fresh_share": 0.46247907319359804,
+      "blackout_share": 0.010285943882675952
+    },
+    {
+      "interval": 100,
+      "seed": 598,
+      "pdr": 0.989715201839164,
+      "pairs": 132516,
+      "fresh": 85688,
+      "blackout": 755,
+      "fresh_share": 0.6466238039180174,
+      "blackout_share": 0.005697425216577621
+    },
+    {
+      "interval": 60,
+      "seed": 595,
+      "pdr": 0.9504623208506704,
+      "pairs": 146906,
+      "fresh": 114679,
+      "blackout": 1254,
+      "fresh_share": 0.7806284290634827,
+      "blackout_share": 0.008536070684655494
+    },
+    {
+      "interval": 60,
+      "seed": 596,
+      "pdr": 0.9410956328671954,
+      "pairs": 152620,
+      "fresh": 109467,
+      "blackout": 1914,
+      "fresh_share": 0.7172519984274669,
+      "blackout_share": 0.012540951382518675
+    },
+    {
+      "interval": 60,
+      "seed": 597,
+      "pdr": 0.9445607737561073,
+      "pairs": 149330,
+      "fresh": 105299,
+      "blackout": 1254,
+      "fresh_share": 0.705142971941338,
+      "blackout_share": 0.008397508872965915
+    },
+    {
+      "interval": 60,
+      "seed": 598,
+      "pdr": 0.9548886508312561,
+      "pairs": 132516,
+      "fresh": 104055,
+      "blackout": 866,
+      "fresh_share": 0.7852259349814362,
+      "blackout_share": 0.0065350599172930065
+    },
+    {
+      "interval": 50,
+      "seed": 595,
+      "pdr": 0.9588580355150317,
+      "pairs": 146906,
+      "fresh": 123593,
+      "blackout": 2711,
+      "fresh_share": 0.8413066859079956,
+      "blackout_share": 0.01845397737328632
+    },
+    {
+      "interval": 50,
+      "seed": 596,
+      "pdr": 0.9618284928416352,
+      "pairs": 152620,
+      "fresh": 121710,
+      "blackout": 2459,
+      "fresh_share": 0.7974708426156467,
+      "blackout_share": 0.016111911938147032
+    },
+    {
+      "interval": 50,
+      "seed": 597,
+      "pdr": 0.9604761588913036,
+      "pairs": 149330,
+      "fresh": 117575,
+      "blackout": 2411,
+      "fresh_share": 0.7873501640661622,
+      "blackout_share": 0.016145449675215966
+    },
+    {
+      "interval": 50,
+      "seed": 598,
+      "pdr": 0.9693798225779942,
+      "pairs": 132516,
+      "fresh": 113700,
+      "blackout": 2168,
+      "fresh_share": 0.8580095988408947,
+      "blackout_share": 0.016360288568927527
+    }
+  ],
+  "decision": {
+    "60": {
+      "fresh_gain": 0.1959846707443771,
+      "blackout_extra": 0.0008445539172853185,
+      "worth_having": true
+    },
+    "50": {
+      "fresh_gain": 0.2700818064853485,
+      "blackout_extra": 0.008517782074128098,
+      "worth_having": false
+    }
+  }
+}

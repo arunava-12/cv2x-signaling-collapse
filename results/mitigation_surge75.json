@@ -1,0 +1,40 @@
+{
+  "runs": [
+    {
+      "seed": 511,
+      "radios": 57,
+      "peak_section_s": 56,
+      "degraded_s": 7,
+      "pdr_mean": 0.8712503559281998,
+      "pdr_min": 0.5880518234165067
+    },
+    {
+      "seed": 512,
+      "radios": 55,
+      "peak_section_s": 56,
+      "degraded_s": 4,
+      "pdr_mean": 0.8774262243387856,
+      "pdr_min": 0.7449222323879231
+    },
+    {
+      "seed": 513,
+      "radios": 50,
+      "peak_section_s": 56,
+      "degraded_s": 4,
+      "pdr_mean": 0.8804557587005053,
+      "pdr_min": 0.7325927932809537
+    },
+    {
+      "seed": 514,
+      "radios": 53,
+      "peak_section_s": 56,
+      "degraded_s": 3,
+      "pdr_mean": 0.8900194349022214,
+      "pdr_min": 0.7339634023728132
+    }
+  ],
+  "decision": {
+    "degraded_share_at_peak": 0.08035714285714286,
+    "breakdowns_to_prevent": true
+  }
+}
