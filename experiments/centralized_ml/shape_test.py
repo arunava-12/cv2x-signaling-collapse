@@ -22,11 +22,12 @@ from preprocessing.build_dataset import FEATURES
 from preprocessing.labeling import DEGRADED, RUN_KEYS, make_windows, sustained_onsets, usable_margin_s, warning_windows
 
 SHAPES = {"1": "fast", "2": "slow", "3": "wobble", "4": "stop", "5": "plateau", "6": "triangle"}
+CONFIRM = {"1": "random", "2": "creep", "3": "double", "4": "bursts", "5": "edge", "6": "near_miss"}   # make_confirm_jobs.py
 
 
 def shape_of(scenario: str) -> str:
-    m = re.match(r"sh_g(\d)\d\d_n\d+$", scenario)
-    return SHAPES[m.group(1)] if m else "other"
+    m = re.match(r"(sh|cf)_g(\d)\d\d_n\d+$", scenario)
+    return (SHAPES if m.group(1) == "sh" else CONFIRM)[m.group(2)] if m else "other"
 
 
 def table(df, lookback, horizon):

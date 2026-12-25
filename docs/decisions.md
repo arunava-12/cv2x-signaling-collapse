@@ -609,3 +609,66 @@ seen in the load-shape test, so this can suggest, not confirm.
 - Consequence: logistic regression is the model to carry forward for now, with the PDR rule as the baseline to beat.
 
 Files: `results/varied_test_{h3,h5}.json`, `experiments/centralized_ml/varied_test.py`.
+
+### Confirmation test: plan, written before any run (2026-12-24)
+
+**Question.** Does logistic regression really give more usable warnings than the PDR rule on load shapes nobody has looked at?
+
+**Runs.** 30 runs of 60 s, `simulation/network/msvan3t/confirm_jobs.txt` (from `make_confirm_jobs.py`), seeds 401-430, same simulator
+settings as v3 and the shape runs. Six new shapes, one run per vehicle count: random, creep, double, bursts, edge, near_miss
+(meant to stay below overload). No run id, seed or schedule is shared with an earlier job list.
+
+**Scoring, fixed in advance.** Same as the load-shape test, `shape_test.py`, unchanged apart from the new shape names.
+- Train on the 60 v3 runs and set limits from them only, for the PDR rule too. No tuning, no refitting, scored once.
+- **Main comparison (one only):** logistic minus PDR rule, usable warnings, all 30 runs, H = 3, run-resampled 95 % interval.
+- **Confirmed** if that interval lies above zero and the false-alarm rate of logistic is not higher than the rule's. If the interval is
+  above zero but the false-alarm rate is higher, or the interval includes zero, it is reported as not confirmed.
+- Secondary, reported but not decisive: H = 5, XGBoost, per shape (5 runs each), and training on v3 plus the 30 shape runs.
+- All runs count, including near_miss runs that do degrade. Earlier shape runs are not pooled into the main comparison.
+- What it cannot show: one road layout, one simulator. The comparison is with this PDR rule at a 10 % false-alarm budget on v3.
+
+### Confirmation test: result (2026-12-25)
+
+**Not confirmed, narrowly.** Logistic regression gave 41 % usable warnings against 30 % for the PDR rule: +11 points, 95 % interval
+[-1, 23]. The interval includes zero, so by the rule set in advance the lead is not confirmed. Its false-alarm rate was lower.
+
+30 of 30 runs completed, settings as planned, 0 wrong rejections in 111 million PDUs, 6,720 rows
+(`data/processed/dataset_confirm.csv`, not in git): Normal 76 %, Warning 13 %, Degraded 11 %. 82 sustained onsets, none in the
+near_miss runs. Trained and limits set on v3 only, scored once.
+
+| All 30 runs | Usable, H = 3 | Minus PDR rule, H = 3 | FAR*, H = 3 | False episodes / region-min | Usable, H = 5 | Minus PDR rule, H = 5 | FAR*, H = 5 |
+|---|---|---|---|---|---|---|---|
+| PDR rule | 30 % [17, 45] | | 0.119 | 2.3 | 33 % | | 0.123 |
+| **logistic (main comparison: H = 3)** | 41 % [27, 57] | **+11 points [-1, 23]** | 0.105 | 1.6 | 49 % | +16 points [2, 30] | 0.114 |
+| XGBoost | 50 % [32, 67] | +20 points [9, 30] | 0.129 | 1.9 | 56 % | +23 points [11, 36] | 0.178 |
+
+\* on windows not yet Degraded.
+
+| Usable warnings, H = 3 | Onsets | PDR rule | logistic | XGBoost |
+|---|---|---|---|---|
+| random | 23 | 43 % | 39 % | 61 % |
+| bursts | 18 | 0 % | 0 % | 0 % |
+| creep | 15 | 53 % | 87 % | 87 % |
+| double | 13 | 31 % | 54 % | 38 % |
+| edge | 13 | 23 % | 38 % | 69 % |
+
+Secondary, not decisive:
+- Trained on v3 plus the 30 shape runs, H = 3: PDR rule 28 %, logistic 44 % (+16 points [6, 27], FAR 0.097 against 0.109), XGBoost
+  43 % (+15 points [5, 25], FAR 0.095). H = 5: logistic +18 points [6, 31], XGBoost +17 points [5, 30]. These intervals are above
+  zero, but this was a secondary analysis and cannot replace the main one.
+- XGBoost was ahead here with v3-only training, but with more false alarms than the rule, and it was not ahead in the load-shape test
+  (+4 points [-10, 18]). The ranking of the two models changed between test sets, so neither is shown to be the better one. This
+  withdraws "logistic regression is the model to carry forward" as a performance claim; it can still be chosen for simplicity.
+- Nobody warns usefully in the bursts runs: the load jumps to overload in one step, like the sudden runs in v3.
+- Usable warnings depend strongly on how the load rises: the rule gives 80 % on v3 ramps, 51 % on the shape runs, 30 % here.
+- These runs are now seen too. Limits: one road layout, one simulator.
+
+Files: `results/confirm_test_{h3,h5}.json`, `results/confirm_test_{h3,h5}_train_v3_shapes.json`.
+
+### Note: vehicle counts mean vehicles on the road, not radios (2026-12-25)
+
+`cv2x-nr-checks.cc` has a default `penetrationRate = 0.7`, which our run scripts never set. So about 70 % of the vehicles carry a radio:
+"150 vehicles" is roughly 90-110 transmitting vehicles and "50" roughly 30-40 in the runs sampled, varying
+with the seed. This settles the open item from the 2026-12-19 sweep ("check `penetrationRate`"). This is the same in v3, the shape runs and the
+confirmation runs, so comparisons between them hold. `n_senders` counts real transmitters, so the model inputs are right. Any text
+that gives a vehicle count must say this. Found while verifying the confirmation runs.

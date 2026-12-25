@@ -6,6 +6,7 @@ from experiments.centralized_ml.shape_test import paired_diff_ci, run_test, shap
 
 def test_shape_names():
     assert shape_of("sh_g105_n150") == "fast" and shape_of("sh_g401_n50") == "stop" and shape_of("v3_g031_n50") == "other"
+    assert shape_of("cf_g101_n50") == "random" and shape_of("cf_g605_n150") == "near_miss"
 
 
 def test_paired_difference():
