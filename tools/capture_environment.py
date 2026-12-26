@@ -28,6 +28,8 @@ PACKAGES = (
     "eclipse-sumo",
     "traci",
     "sumolib",
+    "pytest",
+    "threadpoolctl",
 )
 
 
@@ -37,6 +39,14 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def command_value(*args: str) -> str | None:
+    try:
+        result = subprocess.run(args, check=True, capture_output=True, text=True)
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return None
+    return result.stdout.strip()
 
 
 def git_value(*args: str) -> str | None:
@@ -107,14 +117,20 @@ def main() -> int:
             "commit": git_value("rev-parse", "HEAD"),
             "branch": git_value("branch", "--show-current"),
             "working_tree_status": git_value("status", "--short"),
+            "git_version": command_value("git", "--version"),
         },
         "runtime": {
             "python": sys.version,
             "python_executable": sys.executable,
             "platform": platform.platform(),
             "machine": platform.machine(),
+            "sumo_version": command_value("sumo", "--version"),
+            "msvan3t_commit": git_value("-C", str(Path.home() / "ms-van3t"), "rev-parse", "HEAD"),
+            "ns3_commit": git_value("-C", str(Path.home() / "ms-van3t/ns-3-dev"), "rev-parse", "HEAD"),
+            "ns3_working_tree_status": git_value("-C", str(Path.home() / "ms-van3t/ns-3-dev"), "status", "--short"),
         },
         "packages": packages,
+        "pip_freeze": command_value(sys.executable, "-m", "pip", "freeze"),
         "files": fingerprints,
         "missing_inputs": missing,
     }
