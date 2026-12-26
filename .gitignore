@@ -8,6 +8,7 @@ data/processed/*
 data/clients/*
 !data/**/.gitkeep
 results/metrics/*.csv
+results/reproducibility/
 *.pt
 simulation/network/build/
 simulation/scenarios/highway/
