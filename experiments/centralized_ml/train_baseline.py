@@ -48,7 +48,11 @@ ONSET_K = 3
 
 
 def run_kind(scenario: str) -> str:
-    return "gradual" if re.search(r"_g\d+_n\d+$", scenario) else "sudden"
+    if re.search(r"^rp\d+_n\d+$", scenario):
+        return "gradual"
+    if re.search(r"_g\d+_n\d+$", scenario):
+        return "gradual"
+    return "sudden"
 
 
 def assign_folds(scenarios: pd.Series) -> dict[str, int]:
